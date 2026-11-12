@@ -98,9 +98,18 @@ const I18N = {
     "config.saved": ({ key }) => `${key} saved`,
     "config.reset_done": ({ key }) => `${key} reset to default`,
     "logs.level": "Minimum level",
+    "logs.controls": "Log controls",
+    "logs.debug": "Debug",
+    "logs.info": "Info",
+    "logs.warning": "Warning",
+    "logs.error": "Error",
     "logs.refresh": "Refresh logs",
     "logs.empty": "No log entries at this level.",
     "logs.no_new": "No new entries",
+    "logs.shown": ({ n }) => `${n} ${n === 1 ? "entry" : "entries"}`,
+    "logs.new": ({ n }) => `${n} new ${n === 1 ? "entry" : "entries"}`,
+    "nav.sections": "Sections",
+    "modules.source_required": "Enter a module name or a link to a .py file",
     "error.access": "Access denied",
     "error.request": ({ status }) => `Request failed (${status})`,
   },
@@ -166,9 +175,20 @@ const I18N = {
     "config.saved": ({ key }) => `${key}: сохранено`,
     "config.reset_done": ({ key }) => `${key}: сброшено`,
     "logs.level": "Минимальный уровень",
+    "logs.controls": "Управление логами",
+    // A minimum level filter in a 58px cell at 320px: "Отладка" and
+    // "Предупреждения" don't fit, so the labels say what is shown
+    "logs.debug": "Все",
+    "logs.info": "Инфо",
+    "logs.warning": "Важные",
+    "logs.error": "Ошибки",
     "logs.refresh": "Обновить логи",
     "logs.empty": "Нет записей этого уровня.",
     "logs.no_new": "Новых записей нет",
+    "logs.shown": ({ n }) => `${n} ${ruPlural(n, "запись", "записи", "записей")}`,
+    "logs.new": ({ n }) => `${n} ${ruPlural(n, "новая запись", "новые записи", "новых записей")}`,
+    "nav.sections": "Разделы",
+    "modules.source_required": "Введите название модуля или ссылку на .py",
     "error.access": "Нет доступа",
     "error.request": ({ status }) => `Ошибка запроса (${status})`,
   },
@@ -409,7 +429,7 @@ function handleError(err) {
 function showBlocked(title, text) {
   navToken++;
   $$(".view").forEach((v) => (v.hidden = true));
-  $(".tabs").classList.add("hidden");
+  $("#tabbar").hidden = true;
   document.body.classList.remove("has-bottom-bar");
   if (title) $("#blocked-title").textContent = title;
   if (text) $("#blocked-text").textContent = text;
@@ -428,6 +448,56 @@ async function withBusy(button, fn) {
     button.disabled = false;
     button.classList.remove("busy");
   }
+}
+
+// Error of a text field: the text is shown under it (`errorNode`, role
+// "alert", so it's read out once) and tied to it with aria-describedby
+function setFieldError(field, errorNode, message) {
+  const ids = (field.getAttribute("aria-describedby") || "").split(" ").filter((id) => id && id !== errorNode.id);
+  errorNode.textContent = message || "";
+  errorNode.hidden = !message;
+  if (message) {
+    field.setAttribute("aria-invalid", "true");
+    ids.unshift(errorNode.id);
+  } else {
+    field.removeAttribute("aria-invalid");
+  }
+  if (ids.length) field.setAttribute("aria-describedby", ids.join(" "));
+  else field.removeAttribute("aria-describedby");
+}
+
+// Error handler of a field's action: instead of a toast, the message stays
+// under the field until it's edited. Access errors still block the panel
+function failField(field, errorNode, shakeNode) {
+  return (err) => {
+    if (err instanceof AccessError) return handleError(err);
+    shake(shakeNode);
+    haptic.notify("error");
+    setFieldError(field, errorNode, err.message);
+  };
+}
+
+function fieldErrorNode(id) {
+  return el("p", { class: "field-error", id, role: "alert", hidden: true });
+}
+
+// Tablist and radiogroup keyboard: one Tab stop (the selected item has
+// tabindex 0), ←/→ (↑/↓) and Home/End move and activate, like native radios
+function rovingKeys(container, activate) {
+  container.addEventListener("keydown", (e) => {
+    const items = $$("button", container).filter((b) => !b.disabled);
+    const at = items.indexOf(document.activeElement);
+    if (at < 0) return;
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    let next;
+    if (step) next = items[(at + step + items.length) % items.length];
+    else if (e.key === "Home") next = items[0];
+    else if (e.key === "End") next = items[items.length - 1];
+    else return;
+    e.preventDefault();
+    next.focus();
+    activate(next);
+  });
 }
 
 function autoGrow(textarea) {
@@ -495,7 +565,10 @@ function selectTab(tab, initial = false) {
   if (tab !== state.tab) haptic.select();
 
   state.tab = tab;
-  $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+  $$(".tabs button").forEach((b) => {
+    b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    b.tabIndex = b.dataset.tab === tab ? 0 : -1;
+  });
   placePill($(".tabs"), $(`.tabs button[data-tab="${tab}"]`), initial);
   closeModule();
 
@@ -516,7 +589,12 @@ function selectTab(tab, initial = false) {
       navigate(token, "modules", animation, fetchModules(), applyModules, { fadeTargets: ["#module-lists"] });
     }
   } else if (tab === "logs") {
-    navigate(token, "logs", animation, fetchLogs(), (data) => isCurrentLogs(data) && renderLogs(data, { initial: true }), {
+    const show = (data) => {
+      if (!isCurrentLogs(data)) return;
+      renderLogs(data, { initial: true });
+      announceLogs(t("logs.shown", { n: data.lines.length }));
+    };
+    navigate(token, "logs", animation, fetchLogs(), show, {
       fadeTargets: ["#logs"],
       after: () => {
         placePill($(".levels"), $(".levels button[aria-checked='true']"), true);
@@ -545,7 +623,7 @@ function formatUptime(seconds) {
 function tickUptime() {
   if (!state.uptimeAt) return;
   const seconds = state.uptimeBase + Math.floor((Date.now() - state.uptimeAt) / 1000);
-  $("#uptime").textContent = formatUptime(seconds);
+  $("#uptime-value").textContent = formatUptime(seconds);
 }
 
 // Fill a placeholder: only the first time it fades in from the skeleton
@@ -737,13 +815,20 @@ async function installModule(event) {
   event.preventDefault();
   const input = $("#install-source");
   const source = input.value.trim();
+  const fail = failField(input, $("#install-error"), $("#install-form"));
   if (!source) {
-    shake($("#install-form"));
+    fail(new Error(t("modules.source_required")));
     return input.focus();
   }
 
+  setFieldError(input, $("#install-error"), null);
   await withBusy($("#install-btn"), async () => {
-    const data = await api("/api/modules/install", { method: "POST", body: { source } });
+    let data;
+    try {
+      data = await api("/api/modules/install", { method: "POST", body: { source } });
+    } catch (err) {
+      return fail(err);
+    }
     input.value = "";
     toast(
       data.installed.length
@@ -998,13 +1083,16 @@ function renderWidget(m, w) {
     field.value = w.value;
     if (multiline) autoGrow(field);
 
+    if (w.doc) field.setAttribute("aria-describedby", `${id}-doc`);
+    const error = fieldErrorNode(`${id}-error`);
     const save = el("button", { class: "btn", type: "button", text: w.submit || t("config.save") });
     const box = el(
       "div",
       { class: "option", "data-wid": w.id },
       el("label", { for: id, text: w.label }),
-      w.doc ? el("p", { class: "doc", text: w.doc }) : null,
+      w.doc ? el("p", { class: "doc", id: `${id}-doc`, text: w.doc }) : null,
       field,
+      error,
       el("div", { class: "opt-actions" }, save)
     );
 
@@ -1013,12 +1101,15 @@ function renderWidget(m, w) {
     const submit = async () => {
       if (w.confirm && !(await confirmAction(w.confirm))) return;
       return withBusy(save, () => pageAction(m, w, field.value))
-        .catch(failWith(box))
+        .catch(failField(field, error, box))
         .finally(refresh);
     };
 
     save.addEventListener("click", submit);
-    field.addEventListener("input", refresh);
+    field.addEventListener("input", () => {
+      setFieldError(field, error, null);
+      refresh();
+    });
     if (!multiline) field.addEventListener("keydown", (e) => e.key === "Enter" && !save.disabled && submit());
     refresh();
     return box;
@@ -1109,6 +1200,8 @@ function renderOption(m, opt) {
     autoGrow(field);
   }
   const initial = field.value;
+  field.setAttribute("aria-describedby", (opt.doc ? `${id}-doc ` : "") + `${id}-default`);
+  const error = fieldErrorNode(`${id}-error`);
 
   const save = el("button", { class: "btn", type: "button", text: t("config.save") });
   const reset = el("button", { class: "btn secondary", type: "button", text: t("config.reset") });
@@ -1116,13 +1209,14 @@ function renderOption(m, opt) {
     "div",
     { class: "option" },
     el("label", { for: id, text: opt.key }),
-    opt.doc ? el("p", { class: "doc", text: opt.doc }) : null,
+    opt.doc ? el("p", { class: "doc", id: `${id}-doc`, text: opt.doc }) : null,
     field,
+    error,
     // The mode link sits in the hint line, like in switch rows: in the
     // actions row it pushed Reset to a new line on narrow screens
     el(
       "p",
-      { class: "default" },
+      { class: "default", id: `${id}-default` },
       t("config.default", { value: showDefault(opt) }) + (kind === "raw" ? " · " + t("config.literal") : ""),
       modeText ? " · " : null,
       modeLink
@@ -1137,12 +1231,15 @@ function renderOption(m, opt) {
   };
   const submit = (value) =>
     withBusy(value === null ? reset : save, () => saveOption(m, opt, value, node))
-      .catch(failWith(node))
+      .catch(failField(field, error, node))
       .finally(refresh);
 
   save.addEventListener("click", () => submit(field.value));
   reset.addEventListener("click", () => submit(null));
-  field.addEventListener("input", refresh);
+  field.addEventListener("input", () => {
+    setFieldError(field, error, null);
+    refresh();
+  });
   field.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (numeric || !e.shiftKey) && !save.disabled) {
       e.preventDefault();
@@ -1226,24 +1323,38 @@ function renderLogs(data, { initial = false, keepNew = false } = {}) {
   return fresh;
 }
 
+// The log box isn't a live region (every line would be read out): a short
+// summary goes to the #logs-status region instead. Cleared first, so the
+// same text ("0 entries" twice) is announced again
+function announceLogs(text) {
+  const node = $("#logs-status");
+  node.textContent = "";
+  requestAnimationFrame(() => (node.textContent = text));
+}
+
 async function refreshLogs() {
   replay($("#logs-refresh"), "spin", $("#logs-refresh svg"));
   const data = await fetchLogs();
   if (!isCurrentLogs(data)) return;
   const fresh = renderLogs(data);
   scrollLogsDown(true);
-  if (!fresh) toast(t("logs.no_new"));
+  if (fresh) announceLogs(t("logs.new", { n: fresh }));
+  else toast(t("logs.no_new")); // the toast is a status region itself
 }
 
 async function changeLevel(button) {
   if (state.logLevel === button.dataset.level) return;
   haptic.select();
   state.logLevel = button.dataset.level;
-  $$(".levels button").forEach((x) => x.setAttribute("aria-checked", String(x === button)));
+  $$(".levels button").forEach((x) => {
+    x.setAttribute("aria-checked", String(x === button));
+    x.tabIndex = x === button ? 0 : -1;
+  });
   placePill($(".levels"), button);
   const data = await fetchLogs();
   if (!isCurrentLogs(data)) return;
   renderLogs(data, { initial: true });
+  announceLogs(t("logs.shown", { n: data.lines.length }));
   fadeIn($("#logs"));
   scrollLogsDown(false);
 }
@@ -1273,11 +1384,14 @@ function init() {
   $("#btn-update").addEventListener("click", () => runRestart("update").catch(handleError));
   $("#btn-restart").addEventListener("click", () => runRestart("restart").catch(handleError));
   $("#install-form").addEventListener("submit", (e) => installModule(e).catch(handleError));
+  $("#install-source").addEventListener("input", (e) => setFieldError(e.target, $("#install-error"), null));
   $("#module-search").addEventListener("input", () => renderModules());
   $("#md-unload").addEventListener("click", () => unloadModule().catch(handleError));
   $("#logs-refresh").addEventListener("click", () => refreshLogs().catch(handleError));
   $("#language").addEventListener("change", (e) => setLanguage(e.target.value).catch(handleError));
   $$(".levels button").forEach((b) => b.addEventListener("click", () => changeLevel(b).catch(handleError)));
+  rovingKeys($(".tabs"), (b) => selectTab(b.dataset.tab));
+  rovingKeys($(".levels"), (b) => changeLevel(b).catch(handleError));
 
   // Buttons change size not only with the window: e.g. when the page gets
   // a scrollbar after the logs are loaded, so pills follow their containers

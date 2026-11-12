@@ -9,20 +9,24 @@
 </head>
 <body>
   <!-- Texts: data-i18n (text), data-i18n-placeholder, data-i18n-label (aria-label); see I18N in app.js -->
-  <nav class="tabs" role="tablist">
-    <span class="pill" aria-hidden="true"></span>
-    <button role="tab" data-tab="status" aria-selected="true" data-i18n="tab.status">Status</button>
-    <button role="tab" data-tab="modules" data-i18n="tab.modules">Modules</button>
-    <button role="tab" data-tab="logs" data-i18n="tab.logs">Logs</button>
+  <!-- A landmark around the tablist: role="tablist" on <nav> would replace
+       its navigation role. Roving tabindex: ←/→/Home/End move between tabs -->
+  <nav class="tabbar" id="tabbar" aria-label="Sections" data-i18n-label="nav.sections">
+    <div class="tabs" role="tablist" aria-label="Sections" data-i18n-label="nav.sections">
+      <span class="pill" aria-hidden="true"></span>
+      <button role="tab" id="tab-status" data-tab="status" aria-controls="view-status" aria-selected="true" tabindex="0" data-i18n="tab.status">Status</button>
+      <button role="tab" id="tab-modules" data-tab="modules" aria-controls="view-modules" aria-selected="false" tabindex="-1" data-i18n="tab.modules">Modules</button>
+      <button role="tab" id="tab-logs" data-tab="logs" aria-controls="view-logs" aria-selected="false" tabindex="-1" data-i18n="tab.logs">Logs</button>
+    </div>
   </nav>
 
   <main>
     <!-- Status -->
-    <section id="view-status" class="view" data-view="status">
+    <section id="view-status" class="view" data-view="status" role="tabpanel" aria-labelledby="tab-status">
       <header class="hero">
-        <p class="hero-name"><span id="acc-name" class="skeleton">Userbot account</span></p>
+        <h1 class="hero-name"><span id="acc-name" class="skeleton">Userbot account</span></h1>
         <p class="hero-user"><span id="acc-user" class="skeleton">@username</span></p>
-        <p class="uptime" id="uptime" data-i18n-label="status.uptime" aria-label="Uptime">--:--:--</p>
+        <p class="uptime" id="uptime"><span class="sr-only" data-i18n="status.uptime">Uptime</span> <span id="uptime-value">--:--:--</span></p>
         <p class="hero-caption"><span class="live-dot" aria-hidden="true"></span><span data-i18n="status.running">running without a restart</span></p>
       </header>
 
@@ -57,14 +61,17 @@
     </section>
 
     <!-- Modules -->
-    <section id="view-modules" class="view" data-view="modules" hidden>
-      <form class="install" id="install-form">
+    <section id="view-modules" class="view" data-view="modules" role="tabpanel" aria-labelledby="tab-modules" hidden>
+      <h1 class="sr-only" data-i18n="tab.modules">Modules</h1>
+      <form class="install" id="install-form" novalidate>
         <input id="install-source" type="text" autocomplete="off" spellcheck="false"
                placeholder="Name or URL" aria-label="Module name or link to .py file"
                aria-describedby="install-note"
                data-i18n-placeholder="modules.source_short" data-i18n-label="modules.source">
         <button type="submit" id="install-btn" data-i18n="modules.install">Install</button>
       </form>
+      <!-- Filled by fieldError(): tied to the field with aria-describedby -->
+      <p class="field-error" id="install-error" hidden></p>
       <p class="note install-note" id="install-note" data-i18n="modules.source">Module name or link to .py file</p>
       <input id="module-search" class="search" type="search" placeholder="Search modules" aria-label="Search modules"
              data-i18n-placeholder="modules.search" data-i18n-label="modules.search">
@@ -79,9 +86,9 @@
     </section>
 
     <!-- Module details -->
-    <section id="view-module" class="view" data-view="module" hidden>
+    <section id="view-module" class="view" data-view="module" role="tabpanel" aria-labelledby="tab-modules" hidden>
       <header class="module-head">
-        <p class="module-name"><span id="md-icon" class="module-icon" hidden></span><span id="md-name"></span></p>
+        <h1 class="module-name"><span id="md-icon" class="module-icon" aria-hidden="true" hidden></span><span id="md-name"></span></h1>
         <p class="module-doc" id="md-doc"></p>
       </header>
       <div id="md-page"></div>
@@ -95,8 +102,12 @@
     </section>
 
     <!-- Logs -->
-    <section id="view-logs" class="view" data-view="logs" hidden>
-      <div id="logs" class="logs" aria-live="polite"></div>
+    <section id="view-logs" class="view" data-view="logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+      <h1 class="sr-only" data-i18n="tab.logs">Logs</h1>
+      <!-- Not a live region: hundreds of lines would be read out. Only a short
+           summary ("120 entries", "3 new entries") is announced -->
+      <p class="sr-only" id="logs-status" role="status"></p>
+      <div id="logs" class="logs"></div>
     </section>
 
     <!-- Shown when opened outside Telegram or without access -->
@@ -108,13 +119,13 @@
 
   <!-- Outside of the views on purpose: a `position: fixed` element inside a
        view, which slides in with `transform`, would move together with it -->
-  <div class="bottom-bar" id="log-bar">
+  <div class="bottom-bar" id="log-bar" role="region" aria-label="Log controls" data-i18n-label="logs.controls">
     <div class="levels" role="radiogroup" aria-label="Minimum level" data-i18n-label="logs.level">
       <span class="pill" aria-hidden="true"></span>
-      <button role="radio" data-level="DEBUG">Debug</button>
-      <button role="radio" data-level="INFO" aria-checked="true">Info</button>
-      <button role="radio" data-level="WARNING">Warning</button>
-      <button role="radio" data-level="ERROR">Error</button>
+      <button role="radio" data-level="DEBUG" aria-checked="false" tabindex="-1" data-i18n="logs.debug">Debug</button>
+      <button role="radio" data-level="INFO" aria-checked="true" tabindex="0" data-i18n="logs.info">Info</button>
+      <button role="radio" data-level="WARNING" aria-checked="false" tabindex="-1" data-i18n="logs.warning">Warning</button>
+      <button role="radio" data-level="ERROR" aria-checked="false" tabindex="-1" data-i18n="logs.error">Error</button>
     </div>
     <button id="logs-refresh" class="icon-btn" aria-label="Refresh logs" data-i18n-label="logs.refresh">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
