@@ -42,7 +42,7 @@ from telethon.network.connection import ConnectionTcpMTProxyRandomizedIntermedia
 from telethon.sessions import StringSession
 from telethon.tl.functions.channels import DeleteChannelRequest
 
-from . import utils, loader
+from . import log, utils, loader
 from .database import backend, frontend
 from .dispatcher import CommandDispatcher
 from .miniapp import MiniApp
@@ -396,7 +396,11 @@ def main():  # noqa: C901
                 if not loop.run_until_complete(client.is_user_authorized()):
                     need_login(f"Session of {phone or 'the account'} is not logged in")
 
-            client.start()
+            # Pass the phone, otherwise Telethon asks for it a second time
+            if phone:
+                client.start(phone=phone)
+            else:
+                client.start()
             client.phone = phone
 
             clients.append(client)
@@ -576,25 +580,45 @@ async def amain(first, client, allclients, panel, arguments):
 
             build = repo.heads[0].commit.hexsha
             diff = repo.git.log(["HEAD..origin/master", "--oneline"])
-            upd = r"\33[31mUpdate required" if diff else r"Up-to-date"
-
             _platform = utils.get_platform_name()
+            p = log.paint
 
-            logo1 = f"""
-                                      )
-                   (               ( /(
-                   ) )   (   (    )())
-                  (()/(   )  ) |((_)
-                   /((_)_((_)((_)|_((_)
-                  (_)/ __| __| __| |/ /
-                    | (_ | _|| _|  ' <
-                      ___|___|___|_|_\\
+            upd = (
+                p("Update required", log.BOLD, log.RED)
+                if diff
+                else p("Up-to-date", log.GREEN)
+            )
 
-                     • Build: {build[:7]}
-                     • Version: {'.'.join(list(map(str, list(__version__))))}
-                     • {upd}
-                     • Platform: {_platform}
-                     - Started for {(await client.get_me(True)).user_id} -"""
+            flame = [
+                ("                                      )", log.YELLOW),
+                ("                   (               ( /(", log.YELLOW),
+                ("                   ) )   (   (    )())", log.YELLOW),
+                ("                  (()/(   )  ) |((_)", log.RED),
+                ("                   /((_)_((_)((_)|_((_)", log.RED),
+            ]
+            letters = [
+                "                  (_)/ __| __| __| |/ /",
+                "                    | (_ | _|| _|  ' <",
+                "                      ___|___|___|_|_\\",
+            ]
+            dot = p("•", log.MAGENTA)
+            version = ".".join(list(map(str, list(__version__))))
+            user_id = (await client.get_me(True)).user_id
+
+            logo1 = "\n".join(
+                [""]
+                + [p(line, log.BOLD, color) for line, color in flame]
+                + [p(line, log.BOLD, log.CYAN) for line in letters]
+                + [
+                    "",
+                    f"                     {dot} Build: {p(build[:7], log.BOLD)}",
+                    f"                     {dot} Version: {p(version, log.BOLD)}",
+                    f"                     {dot} {upd}",
+                    f"                     {dot} Platform: {p(_platform, log.BOLD)}",
+                    "                     "
+                    + p(f"- Started for {user_id} -", log.BOLD, log.CYAN),
+                ]
+            )
 
             print(logo1)
 

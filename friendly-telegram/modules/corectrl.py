@@ -16,12 +16,14 @@
 
 #    Modded by GeekTG Team
 
+import functools
 import os
 
 import telethon
 from telethon.tl.types import Message
 
 from .. import loader, main, utils
+from ..miniapp import ui
 
 
 @loader.tds
@@ -77,6 +79,255 @@ class CoreMod(loader.Module):
             "You <b><u>can't ask for help, only report bugs</u></b></i>"
         ),
     }
+
+    # Texts of the page in the control panel (mini app): "p_" keys
+    strings.update(
+        {
+            "p_general": "General",
+            "p_prefix": "Command prefix",
+            "p_prefix_doc": "One character, like .setprefix",
+            "p_prefix_bad": "Prefix must be exactly one character",
+            "p_prefix_set": "Prefix is now {}",
+            "p_version": "Version",
+            "p_aliases": "Aliases",
+            "p_aliases_note": "An alias is another name for a command, like .addalias",
+            "p_alias_new": "New alias",
+            "p_alias_ph": "alias command, e.g. h help",
+            "p_alias_bad": "Enter two words: the alias and the command",
+            "p_alias_no_cmd": "Command {} not found",
+            "p_alias_added": "Alias {} added",
+            "p_chats": "Chats where the userbot is off",
+            "p_chats_note": "Commands and watchers don't work there, like .blacklist",
+            "p_chat_new": "Chat id",
+            "p_chat_ph": "-1001234567890",
+            "p_chat_bad": "Enter a numeric chat id",
+            "p_users": "Users who can't run commands",
+            "p_users_note": "Like .blacklistuser",
+            "p_user_new": "User",
+            "p_user_ph": "id or @username",
+            "p_user_self": "You can't block yourself",
+            "p_translations": "Translation packs",
+            "p_translations_note": "Channels with translations, like .addtrnsl. New packs are loaded after a restart",
+            "p_packs": "Packs",
+            "p_pack_new": "Channel",
+            "p_pack_bad": "This is not a channel with a translation pack",
+            "p_pack_added": "Pack added, restart the userbot to load it",
+            "p_packs_clear": "Remove all packs",
+            "p_packs_clear_confirm": "Remove all translation packs?",
+            "p_cleardb": "Clear the database",
+            "p_cleardb_confirm": (
+                "Clear the whole database? All settings, module lists, aliases and "
+                "security groups will be lost. This can't be undone"
+            ),
+            "p_cleardb_note": "Factory reset, like .cleardb. Restart the userbot after it",
+            "p_cleared": "Database cleared, restart the userbot",
+            "p_add": "Add",
+            "p_block": "Block",
+            "p_remove": "Remove",
+            "p_unblock": "Unblock",
+            "p_user_not_found": "Can't find {}",
+            "p_not_user": "{} is not a user",
+            "p_user_empty": "Enter a user id or @username",
+        }
+    )
+
+    strings_ru = {
+        "what_prefix": "❓ <b>Какой префикс поставить?</b>",
+        "prefix_incorrect": "🚫 <b>Префикс должен быть одним символом</b>",
+        "prefix_set": (
+            "✅ <b>Префикс команд изменён.\n"
+            "Чтобы вернуть прежний, отправьте</b> <code>{newprefix}setprefix {oldprefix}</code>"
+        ),
+        "lang_set": "<b>✅ Язык изменён</b>",
+        "p_general": "Основное",
+        "p_prefix": "Префикс команд",
+        "p_prefix_doc": "Один символ, как в .setprefix",
+        "p_prefix_bad": "Префикс должен быть ровно одним символом",
+        "p_prefix_set": "Префикс теперь {}",
+        "p_version": "Версия",
+        "p_aliases": "Алиасы",
+        "p_aliases_note": "Алиас — другое имя команды, как в .addalias",
+        "p_alias_new": "Новый алиас",
+        "p_alias_ph": "алиас команда: h help",
+        "p_alias_bad": "Введите два слова: алиас и команду",
+        "p_alias_no_cmd": "Команда {} не найдена",
+        "p_alias_added": "Алиас {} добавлен",
+        "p_chats": "Чаты, где юзербот выключен",
+        "p_chats_note": "Там не работают команды и вотчеры, как в .blacklist",
+        "p_chat_new": "ID чата",
+        "p_chat_bad": "Введите числовой ID чата",
+        "p_users": "Пользователи без доступа к командам",
+        "p_users_note": "Как в .blacklistuser",
+        "p_user_new": "Пользователь",
+        "p_user_ph": "ID или @username",
+        "p_user_self": "Нельзя заблокировать себя",
+        "p_translations": "Языковые пакеты",
+        "p_translations_note": "Каналы с переводами, как в .addtrnsl. Новые пакеты загрузятся после перезапуска",
+        "p_packs": "Пакетов",
+        "p_pack_new": "Канал",
+        "p_pack_bad": "Это не канал с языковым пакетом",
+        "p_pack_added": "Пакет добавлен, перезапустите юзербот, чтобы он загрузился",
+        "p_packs_clear": "Удалить все пакеты",
+        "p_packs_clear_confirm": "Удалить все языковые пакеты?",
+        "p_cleardb": "Очистить базу данных",
+        "p_cleardb_confirm": (
+            "Очистить всю базу? Пропадут все настройки, списки модулей, алиасы "
+            "и группы доступа. Отменить нельзя"
+        ),
+        "p_cleardb_note": "Сброс к заводским настройкам, как .cleardb. После него перезапустите юзербот",
+        "p_cleared": "База очищена, перезапустите юзербот",
+        "p_add": "Добавить",
+        "p_block": "Заблокировать",
+        "p_remove": "Убрать",
+        "p_unblock": "Разблокировать",
+        "p_user_not_found": "Не удалось найти {}",
+        "p_not_user": "{} — не пользователь",
+        "p_user_empty": "Введите ID пользователя или @username",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🛠"
+
+    async def miniapp_page(self) -> list:
+        """Prefix, aliases, blacklists, translation packs and database reset"""
+        s = self.strings
+        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
+        chats = sorted(set(self._db.get(main.__name__, "blacklist_chats", [])), key=str)
+        users = sorted(set(self._db.get(main.__name__, "blacklist_users", [])), key=str)
+        packs = self._db.get(main.__name__, "langpacks", [])
+        remove = s("p_remove")
+
+        return [
+            ui.section(
+                ui.input("prefix", s("p_prefix"), prefix, self._p_prefix, doc=s("p_prefix_doc"), max_length=1),
+                ui.row(s("p_version"), ".".join(map(str, main.__version__))),
+                title=s("p_general"),
+            ),
+            ui.section(
+                *[
+                    ui.item(f"alias:{alias}", f"{alias} → {prefix}{cmd}", action=remove,
+                            on_action=functools.partial(self._p_del_alias, alias))
+                    for alias, cmd in sorted(self.allmodules.aliases.items())
+                ],
+                ui.input("alias_add", s("p_alias_new"), "", self._p_add_alias, placeholder=s("p_alias_ph"), submit=s("p_add")),
+                title=s("p_aliases"),
+                note=s("p_aliases_note"),
+            ),
+            ui.section(
+                *[
+                    ui.item(f"chat:{chat}", chat, action=s("p_unblock"),
+                            on_action=functools.partial(self._p_set_list, "blacklist_chats", chat, False))
+                    for chat in chats
+                ],
+                ui.input("chat_add", s("p_chat_new"), "", self._p_block_chat, placeholder=s("p_chat_ph"), submit=s("p_block")),
+                title=s("p_chats"),
+                note=s("p_chats_note"),
+            ),
+            ui.section(
+                *[
+                    ui.item(f"user:{user}", await ui.name_of(self._client, user), str(user), s("p_unblock"),
+                            functools.partial(self._p_set_list, "blacklist_users", user, False))
+                    for user in users
+                ],
+                ui.input("user_add", s("p_user_new"), "", self._p_block_user, placeholder=s("p_user_ph"), submit=s("p_block")),
+                title=s("p_users"),
+                note=s("p_users_note"),
+            ),
+            ui.section(
+                ui.row(s("p_packs"), len(packs)),
+                ui.input("pack_add", s("p_pack_new"), "", self._p_add_pack, placeholder="@channel", submit=s("p_add")),
+                ui.button("packs_clear", s("p_packs_clear"), self._p_clear_packs, style="danger",
+                          confirm=s("p_packs_clear_confirm")) if packs else None,
+                title=s("p_translations"),
+                note=s("p_translations_note"),
+            ),
+            ui.section(
+                ui.button("cleardb", s("p_cleardb"), self._p_clear_db, style="danger", confirm=s("p_cleardb_confirm")),
+                note=s("p_cleardb_note"),
+            ),
+        ]
+
+    def _p_prefix(self, value: str) -> str:
+        value = value.strip()
+        if len(value) != 1:
+            raise ui.UIError(self.strings("p_prefix_bad"))
+
+        self._db.set(main.__name__, "command_prefix", value)
+        return self.strings("p_prefix_set").format(value)
+
+    def _p_add_alias(self, value: str) -> str:
+        parts = value.split()
+        if len(parts) != 2:
+            raise ui.UIError(self.strings("p_alias_bad"))
+
+        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
+        alias, cmd = parts[0], parts[1][len(prefix):] if parts[1].startswith(prefix) else parts[1]
+        if not self.allmodules.add_alias(alias, cmd):
+            raise ui.UIError(self.strings("p_alias_no_cmd").format(cmd))
+
+        # Same storage as .addalias: restored on start by `_client_ready2`
+        self._db.set(__name__, "aliases", {**(self._db.get(__name__, "aliases") or {}), alias: cmd})
+        return self.strings("p_alias_added").format(alias)
+
+    def _p_del_alias(self, alias: str) -> None:
+        self.allmodules.remove_alias(alias)
+        current = dict(self._db.get(__name__, "aliases") or {})
+        current.pop(alias, None)
+        self._db.set(__name__, "aliases", current)
+
+    def _p_set_list(self, key: str, value, add: bool) -> None:
+        current = set(self._db.get(main.__name__, key, []))
+        if add:
+            current.add(value)
+        else:
+            current.discard(value)
+        self._db.set(main.__name__, key, list(current))
+
+    def _p_block_chat(self, value: str) -> None:
+        try:
+            # Stored like `utils.get_chat_id`: without -100 of channels
+            chat = telethon.utils.resolve_id(int(value.strip()))[0]
+        except ValueError:
+            raise ui.UIError(self.strings("p_chat_bad"))
+
+        self._p_set_list("blacklist_chats", chat, True)
+
+    async def _p_block_user(self, value: str) -> None:
+        user = await ui.resolve_user(
+            self._client,
+            value,
+            empty=self.strings("p_user_empty"),
+            not_found=self.strings("p_user_not_found"),
+            not_user=self.strings("p_not_user"),
+        )
+        if user.id == (await self._client.get_me(True)).user_id:
+            raise ui.UIError(self.strings("p_user_self"))
+
+        self._p_set_list("blacklist_users", user.id, True)
+
+    async def _p_add_pack(self, value: str) -> str:
+        value = value.strip()
+        try:
+            pack = await self._client.get_entity(int(value) if value.lstrip("-").isdigit() else value)
+        except Exception:
+            raise ui.UIError(self.strings("p_pack_bad"))
+
+        if not isinstance(pack, telethon.tl.types.Channel) or pack.megagroup:
+            raise ui.UIError(self.strings("p_pack_bad"))
+
+        packs = self._db.get(main.__name__, "langpacks", [])
+        if pack.id not in packs:
+            self._db.set(main.__name__, "langpacks", packs + [pack.id])
+        return self.strings("p_pack_added")
+
+    def _p_clear_packs(self) -> None:
+        self._db.set(main.__name__, "langpacks", [])
+
+    def _p_clear_db(self) -> str:
+        self._db.clear()
+        self._db.save()
+        return self.strings("p_cleared")
 
     async def client_ready(self, client, db):
         self._db = db
@@ -319,9 +570,12 @@ class CoreMod(loader.Module):
         Specify the language as space separated list of
         ISO 639-1 language codes in order of preference
         With no parameters, all translations are disabled
-        Restart required after use"""
+        The control panel uses the same language"""
         langs = utils.get_args(message)
         self._db.set(main.__name__, "language", langs)
+        # Applied at once: all modules share this translator
+        if getattr(self, "babel", None) is not None:
+            self.babel.set_preferred_languages(langs)
         await utils.answer(message, self.strings("lang_set", message))
 
     @loader.owner

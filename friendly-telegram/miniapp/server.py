@@ -25,6 +25,7 @@ it is signed with the token of the userbot's bot, so it can't be forged.
 Only owners of the userbot get access.
 """
 
+import ast
 import asyncio
 import inspect
 import logging
@@ -45,6 +46,7 @@ from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
 from .. import log, utils
+from . import ui
 from .tunnel import CloudflareTunnel
 
 logger = logging.getLogger(__name__)
@@ -53,7 +55,41 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 START_TIME = time.time()
 # initData is regenerated every time the mini app is opened
 INIT_DATA_MAX_AGE = 24 * 60 * 60
-MENU_BUTTON_TEXT = "Panel"
+# Texts the bot shows outside the panel, in the userbot's language
+BOT_TEXTS = {
+    "en": {"menu": "Panel", "message": "🎛 <b>Userbot control panel</b>", "open": "Open panel"},
+    "ru": {"menu": "Панель", "message": "🎛 <b>Панель управления юзерботом</b>", "open": "Открыть панель"},
+}
+# Interface languages of the panel (static/app.js has the strings). The panel
+# shares the language with the userbot: `language` of the main module, the
+# list set with `.setlang`
+LANGUAGES = ("en", "ru")
+MAIN_DB = "friendly-telegram.main"
+# The panel kept its own language here before it was shared with the userbot
+OLD_LANGUAGE_DB = "friendly-telegram.miniapp"
+
+
+def _lang(code):
+    return str(code).split("-")[0].split("_")[0].lower()
+
+
+def _panel_language(db):
+    """Language of the panel from the userbot's preferences: the first one
+    the panel has. None if the userbot language was never set"""
+    preferred = db.get(MAIN_DB, "language", None)
+    if preferred is None:
+        old = db.get(OLD_LANGUAGE_DB, "language", None)
+        if old not in LANGUAGES:
+            return None
+        preferred = [old]  # chosen in the panel before: becomes the userbot's
+        db.set(MAIN_DB, "language", preferred)
+        db.set(OLD_LANGUAGE_DB, "language", None)
+
+    for code in preferred:
+        if _lang(code) in LANGUAGES:
+            return _lang(code)
+
+    return "en"  # translations are off or no language the panel has
 
 
 @dataclass
@@ -101,6 +137,20 @@ def _show(value):
     return value if isinstance(value, str) else repr(value)
 
 
+def _kind(default, value):
+    """Control for a config option: bool, int, float, str or raw (Python
+    literal as text). Typed only when the default and the value agree,
+    e.g. an option with default `False` and a string value stays raw"""
+    for kind in (bool, int, float, str):
+        if type(default) is kind and type(value) is kind:
+            return kind.__name__
+
+    if default is None and isinstance(value, str):
+        return "str"
+
+    return "raw"
+
+
 def _doc(func):
     return "\n".join(
         line
@@ -132,7 +182,10 @@ class MiniApp:
         self.app.router.add_post("/api/modules/unload", self.module_unload)
         self.app.router.add_get("/api/modules/{name}/config", self.config_get)
         self.app.router.add_post("/api/modules/{name}/config", self.config_set)
+        self.app.router.add_get("/api/modules/{name}/page", self.page_get)
+        self.app.router.add_post("/api/modules/{name}/page", self.page_action)
         self.app.router.add_get("/api/logs", self.logs)
+        self.app.router.add_post("/api/language", self.language_set)
 
     @property
     def url(self):
@@ -186,12 +239,16 @@ class MiniApp:
                 await account.inline.bot.set_chat_menu_button(
                     chat_id=owner,
                     menu_button=MenuButtonWebApp(
-                        text=MENU_BUTTON_TEXT, web_app=WebAppInfo(url=url)
+                        text=self._bot_text(account, "menu"), web_app=WebAppInfo(url=url)
                     ),
                 )
             except Exception as e:
                 # Owner may have never started the bot
                 logger.debug(f"Can't set menu button for {owner}: {e}")
+
+    @staticmethod
+    def _bot_text(account, key):
+        return BOT_TEXTS[_panel_language(account.db) or "en"][key]
 
     async def send_button(self, account, user_id):
         """Send message with button, which opens the mini app, from the bot"""
@@ -200,12 +257,12 @@ class MiniApp:
 
         await account.inline.bot.send_message(
             chat_id=user_id,
-            text="🎛 <b>Userbot control panel</b>",
+            text=self._bot_text(account, "message"),
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
                     [
                         InlineKeyboardButton(
-                            text="Open panel", web_app=WebAppInfo(url=self.url)
+                            text=self._bot_text(account, "open"), web_app=WebAppInfo(url=self.url)
                         )
                     ]
                 ]
@@ -291,8 +348,39 @@ class MiniApp:
                 "telethon": telethon.__version__,
                 "aiogram": aiogram.__version__,
                 "bot": getattr(account.inline, "bot_username", None),
+                # None: never set, the panel takes the Telegram language
+                # and saves it as the userbot's one
+                "language": _panel_language(account.db),
             }
         )
+
+    async def language_set(self, request):
+        """Set the language of the userbot and the panel at once (same as
+        `.setlang`). Kept in the database, not in the browser: the tunnel url
+        changes on every restart, so browser storage would be lost"""
+        language = (await request.json()).get("language")
+        if language not in LANGUAGES:
+            raise web.HTTPBadRequest(reason=f"Language must be one of: {', '.join(LANGUAGES)}")
+
+        account = request["account"]
+        # The chosen language goes first, other preferences stay as fallbacks
+        old = account.db.get(MAIN_DB, "language", None) or []
+        preferred = [language] + [code for code in old if _lang(code) != language]
+        account.db.set(MAIN_DB, "language", preferred)
+
+        # Applied at once, without a restart: modules share one translator
+        babel = next(
+            (m.babel for m in account.modules.modules if getattr(m, "babel", None) is not None),
+            None,
+        )
+        if babel is not None:
+            babel.set_preferred_languages(preferred)
+
+        # The bot's menu button has a translated title too
+        if self.url:
+            await self._set_menu_button(account, self.url)
+
+        return web.json_response({"ok": True, "language": language, "preferred": preferred})
 
     async def update_check(self, request):
         def check():
@@ -364,6 +452,8 @@ class MiniApp:
                         for name, func in sorted(getattr(module, "commands", {}).items())
                     ],
                     "config": len(config) if config else 0,
+                    "page": callable(getattr(module, "miniapp_page", None)),
+                    "icon": str(getattr(module, "miniapp_icon", "") or "")[:4],
                 }
             )
 
@@ -418,16 +508,23 @@ class MiniApp:
             except Exception:
                 doc = ""
 
-            options.append(
-                {
-                    "key": key,
-                    "value": _show(config[key]),
-                    "default": _show(config.getdef(key)),
-                    "doc": str(doc or ""),
-                }
-            )
+            options.append(self._option(config, key, str(doc or "")))
 
         return web.json_response({"module": request.match_info["name"], "options": options})
+
+    @staticmethod
+    def _option(config, key, doc=None):
+        value, default = config[key], config.getdef(key)
+        option = {
+            "key": key,
+            "kind": _kind(default, value),
+            "value": _show(value),
+            "default": _show(default),
+        }
+        if doc is not None:
+            option["doc"] = doc
+
+        return option
 
     async def config_set(self, request):
         account = request["account"]
@@ -442,8 +539,57 @@ class MiniApp:
         if value is not None and not isinstance(value, str):
             raise web.HTTPBadRequest(reason="Value must be a string or null")
 
-        new = account.modules.set_config_value(module, key, value, account.db)
-        return web.json_response({"ok": True, "value": _show(new)})
+        kind = "raw" if body.get("raw") else _kind(module.config.getdef(key), module.config[key])
+        if value is not None:
+            if kind == "str":
+                # `set_config_value` parses literals: keep "123" a string
+                value = repr(value)
+            elif kind in ("bool", "int", "float"):
+                try:
+                    parsed = ast.literal_eval(value.strip())
+                except (ValueError, SyntaxError):
+                    parsed = None
+
+                expected = {"bool": (bool,), "int": (int,), "float": (int, float)}[kind]
+                if type(parsed) not in expected:
+                    raise web.HTTPBadRequest(
+                        reason={"bool": "Value must be True or False",
+                                "int": "Enter a whole number",
+                                "float": "Enter a number"}[kind]
+                    )
+
+        account.modules.set_config_value(module, key, value, account.db)
+        return web.json_response({"ok": True, **self._option(module.config, key)})
+
+    # ---------------------------------------------------------------- module pages
+
+    def _page_module(self, request):
+        module = self._find_module(request["account"], request.match_info["name"])
+        if not callable(getattr(module, "miniapp_page", None)):
+            raise web.HTTPNotFound(reason="This module has no page in the panel")
+
+        return module
+
+    async def page_get(self, request):
+        sections = await ui.render(self._page_module(request))
+        return web.json_response({"sections": ui.public(sections)})
+
+    async def page_action(self, request):
+        module = self._page_module(request)
+        body = await request.json()
+
+        # The page is rendered again, so callbacks see the current state
+        widget = ui.find(await ui.render(module), body.get("id"))
+        if widget is None:
+            raise web.HTTPNotFound(reason="This control is gone, the page was refreshed")
+
+        try:
+            message = await ui.call(widget, ui.coerce(widget, body.get("value")))
+        except ui.UIError as e:
+            raise web.HTTPBadRequest(reason=str(e) or "Can't do it")
+
+        sections = await ui.render(module)
+        return web.json_response({"ok": True, "message": message, "sections": ui.public(sections)})
 
     # ---------------------------------------------------------------- logs
 

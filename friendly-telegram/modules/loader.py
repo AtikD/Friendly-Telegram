@@ -17,6 +17,7 @@
 #    Modded by GeekTG Team
 
 import asyncio
+import functools
 import importlib
 import inspect
 import logging
@@ -34,6 +35,7 @@ from telethon.tl.types import Message
 import requests
 
 from .. import loader, utils, main
+from ..miniapp import ui
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +173,129 @@ class LoaderMod(loader.Module):
         "version_incompatible": "🚫 <b>This module requires GeekTG {}+\nPlease, update with </b><code>.update</code>",
         "ffmpeg_required": "🚫 <b>This module requires FFMPEG, which is not installed</b>",
         "developer": "\n🧑‍💻 <b>Developer: </b><code>{}</code>",
+        "p_presets": "Preset",
+        "p_presets_note": "A set of modules from the repository loaded on start, like .dlpreset. Your own modules are kept separately",
+        "p_preset": "Current",
+        "p_preset_use": "Switch to {}",
+        "p_preset_confirm": "Switch to the preset {}? Your list of installed and unloaded modules is reset, restart the userbot after it",
+        "p_preset_missing": "Preset {} not found in the repository",
+        "p_restart": "Saved, restart the userbot on the Status tab",
+        "p_repos": "Repositories",
+        "p_repos_note": "GitHub folders with modules, all of them are loaded, like .dlrepo",
+        "p_repo_new": "Repository link",
+        "p_repo_confirm": "Load every module from this repository? Modules run code on your account",
+        "p_repo_bad": "This is not a link to a GitHub repository or folder",
+        "p_repo_failed": "Can't load the repository, see the logs",
+        "p_repo_loaded": "Repository loaded",
+        "p_repo_removed": "Removed, its modules are unloaded after a restart",
+        "p_installed": "Installed modules",
+        "p_clear": "Delete all installed modules",
+        "p_clear_confirm": "Delete all installed modules and switch the preset off? Restart the userbot after it",
+        "p_clear_note": "Like .clearmodules. Modules are installed and unloaded on the Modules tab",
+        "p_add": "Add",
+        "p_remove": "Remove",
     }
+
+    strings_ru = {
+        "p_presets": "Пресет",
+        "p_presets_note": "Набор модулей из репозитория, который загружается при запуске, как в .dlpreset. Ваши модули хранятся отдельно",
+        "p_preset": "Сейчас",
+        "p_preset_use": "Переключить на {}",
+        "p_preset_confirm": "Переключить на пресет {}? Список установленных и выгруженных модулей сбросится, затем перезапустите юзербот",
+        "p_preset_missing": "Пресет {} не найден в репозитории",
+        "p_restart": "Сохранено, перезапустите юзербот на вкладке «Статус»",
+        "p_repos": "Репозитории",
+        "p_repos_note": "Папки GitHub с модулями, загружаются все модули, как в .dlrepo",
+        "p_repo_new": "Ссылка на репозиторий",
+        "p_repo_confirm": "Загрузить все модули из этого репозитория? Модули выполняют код на вашем аккаунте",
+        "p_repo_bad": "Это не ссылка на репозиторий или папку GitHub",
+        "p_repo_failed": "Не удалось загрузить репозиторий, смотрите логи",
+        "p_repo_loaded": "Репозиторий загружен",
+        "p_repo_removed": "Убрано, его модули выгрузятся после перезапуска",
+        "p_installed": "Установлено модулей",
+        "p_clear": "Удалить все установленные модули",
+        "p_clear_confirm": "Удалить все установленные модули и отключить пресет? Затем перезапустите юзербот",
+        "p_clear_note": "Как .clearmodules. Устанавливать и выгружать модули можно на вкладке «Модули»",
+        "p_add": "Добавить",
+        "p_remove": "Убрать",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "📦"
+
+    def miniapp_page(self) -> list:
+        """Preset, repositories and removing all modules"""
+        s = self.strings
+        chosen = self._db.get(__name__, "chosen_preset", None)
+        current = "minimal" if chosen in (None, "none") else chosen  # see get_repo_list
+        repos = sorted(self._db.get(__name__, "loaded_repositories", []))
+        installed = self._db.get(__name__, "loaded_modules", [])
+
+        return [
+            ui.section(
+                ui.row(s("p_preset"), current),
+                *[
+                    ui.button(f"preset:{preset}", s("p_preset_use").format(preset),
+                              functools.partial(self._p_preset, preset), confirm=s("p_preset_confirm").format(preset))
+                    for preset in ("minimal", "full")
+                    if preset != current
+                ],
+                title=s("p_presets"),
+                note=s("p_presets_note"),
+            ),
+            ui.section(
+                *[
+                    ui.item(f"repo:{url}", url, action=s("p_remove"), on_action=functools.partial(self._p_repo_remove, url))
+                    for url in repos
+                ],
+                ui.input("repo_add", s("p_repo_new"), "", self._p_repo_add, placeholder="https://github.com/user/repo",
+                         submit=s("p_add"), confirm=s("p_repo_confirm")),
+                title=s("p_repos"),
+                note=s("p_repos_note"),
+            ),
+            ui.section(
+                ui.row(s("p_installed"), len(installed)),
+                ui.button("clear", s("p_clear"), self._p_clear, style="danger", confirm=s("p_clear_confirm")),
+                note=s("p_clear_note"),
+            ),
+        ]
+
+    async def _p_preset(self, preset: str) -> str:
+        try:
+            await self.get_repo_list(preset)
+        except requests.exceptions.HTTPError:
+            raise ui.UIError(self.strings("p_preset_missing").format(preset))
+
+        # Same as .dlpreset, but the restart is left to the Status tab
+        self._db.set(__name__, "chosen_preset", preset)
+        self._db.set(__name__, "loaded_modules", [])
+        self._db.set(__name__, "unloaded_modules", [])
+        return self.strings("p_restart")
+
+    async def _p_repo_add(self, value: str) -> str:
+        url = value.strip()
+        git_api = get_git_api(url)
+        if git_api is None:
+            raise ui.UIError(self.strings("p_repo_bad"))
+
+        if not await self.load_repo(git_api):
+            raise ui.UIError(self.strings("p_repo_failed"))
+
+        repos = set(self._db.get(__name__, "loaded_repositories", []))
+        self._db.set(__name__, "loaded_repositories", list(repos | {url}))
+        return self.strings("p_repo_loaded")
+
+    def _p_repo_remove(self, url: str) -> str:
+        repos = set(self._db.get(__name__, "loaded_repositories", []))
+        self._db.set(__name__, "loaded_repositories", list(repos - {url}))
+        return self.strings("p_repo_removed")
+
+    def _p_clear(self) -> str:
+        self._db.set(__name__, "loaded_modules", [])
+        self._db.set(__name__, "unloaded_modules", [])
+        self._db.set(__name__, "chosen_preset", "none")
+        return self.strings("p_restart")
 
     def __init__(self):
         super().__init__()

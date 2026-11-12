@@ -9,6 +9,7 @@
 # scope: inline_content
 
 from .. import loader, utils
+from ..miniapp import ui
 from telethon.tl.types import Message
 import logging
 from typing import Union, List
@@ -48,7 +49,44 @@ class GeekConfigMod(loader.Module):
             "of mod </b><code>{}</code><b> saved!</b>\n"
             "<b>Current: </b><code>{}</code>"
         ),
+        "p_title": "Modules with settings",
+        "p_note": "Like .config: open a module to change its options",
+        "p_count": "{} options",
+        "p_empty": "No module has settings.",
     }
+
+    strings_ru = {
+        "p_title": "Модули с настройками",
+        "p_note": "Как .config: откройте модуль, чтобы изменить его параметры",
+        "p_count": "параметров: {}",
+        "p_empty": "Ни у одного модуля нет настроек.",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🎚"
+
+    def miniapp_page(self) -> list:
+        """Every module with config: the panel edits it on the module's page"""
+        modules = sorted(
+            (
+                m
+                for m in self.allmodules.modules
+                if getattr(m, "config", None) and m.strings["name"] not in blacklist
+            ),
+            key=lambda m: str(m.strings["name"]).lower(),
+        )
+        return [
+            ui.section(
+                *[
+                    ui.row(m.strings["name"], self.strings("p_count").format(len(m.config)), module=type(m).__name__)
+                    for m in modules
+                ]
+                or [ui.text(self.strings("p_empty"), hint=True)],
+                title=self.strings("p_title"),
+                note=self.strings("p_note"),
+            )
+        ]
 
     def get(self, *args) -> dict:
         return self._db.get(self.strings["name"], *args)

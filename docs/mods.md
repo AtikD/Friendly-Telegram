@@ -146,6 +146,22 @@ merge(a: dict, b: dict) -> dict
 ```
 
 
+## Перевод модуля
+
+Рядом со `strings` можно положить перевод: словарь `strings_<код языка>`, например `strings_ru`. В нём достаточно тех ключей, которые переведены, остальные берутся из `strings`.
+
+```python
+@loader.tds
+class HelloMod(loader.Module):
+    strings = {"name": "Hello", "hi": "👋 <b>Hello!</b>"}
+    strings_ru = {"hi": "👋 <b>Привет!</b>"}
+
+    async def hicmd(self, message):
+        await utils.answer(message, self.strings("hi", message))
+```
+
+Язык один на юзербот и панель: его задаёт `.setlang ru` или переключатель «Язык» в панели, и он применяется сразу, без перезапуска. Порядок поиска строки: языковой пакет (`.dllangpack`), затем `strings_<язык>`, затем `strings`. `strings` считаются английскими, поэтому при `.setlang en ru` берутся они.
+
 ## strings
 Хоть они и объявляются как словарь, на самом деле это не словарь. Их можно вызывать. Сделано это для упрощения локализации. Все строки, которые можно вынести в strings - выноси в strings. В этом же словаре объявляется отображаемое имя модуля. Старайся выбирать имя без пробелов, спецсимволов и другого шлака.
 
@@ -161,5 +177,20 @@ db.get(owner: str, key: str, default: Any = None) -> Many
 ```python
 db.set(owner: str, key: str, value: str) -> None
 ```
+---
+
+## Своё меню в панели (мини-апп)
+
+Модуль может добавить свою страницу в панель управления (Telegram Mini App): достаточно объявить метод `miniapp_page`, который возвращает секции из виджетов `ui`.
+
+```python
+from ..miniapp import ui
+
+    def miniapp_page(self):
+        return [ui.section(ui.toggle("enabled", "Включено", self.enabled, self._set_enabled))]
+```
+
+Как пользоваться панелью и как встроить в неё своё меню (виджеты, списки, переводы, ограничения, полный пример) — в **[miniapp.md](miniapp.md)**.
+
 ---
 > Документация будет пополняться

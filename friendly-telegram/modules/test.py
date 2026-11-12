@@ -14,6 +14,8 @@ import logging
 from io import BytesIO
 
 from .. import loader, utils
+from ..miniapp import ui
+from telethon.tl.functions.updates import GetStateRequest
 
 from typing import Union
 from telethon.tl.types import Message
@@ -50,7 +52,39 @@ class TestMod(loader.Module):
             "<b> to ignore this warning</b>"
         ),
         "choose_loglevel": "💁‍♂️ <b>Choose log level</b>",
+        "p_title": "Self-test",
+        "p_ping": "Ping Telegram",
+        "p_pong": "Ping: {} ms",
+        "p_note": "Logs are on the Logs tab. .suspend is not here: it freezes the whole userbot, the panel too",
     }
+
+    strings_ru = {
+        "results_ping": "⏱ <b>Пинг:</b> <code>{}</code> <b>мс</b>",
+        "suspended": "🥶 <b>Бот приостановлен на</b> <code>{}</code> <b>секунд</b>",
+        "p_title": "Самопроверка",
+        "p_ping": "Пинг до Telegram",
+        "p_pong": "Пинг: {} мс",
+        "p_note": "Логи — на вкладке «Логи». .suspend здесь нет: он замораживает весь юзербот, вместе с панелью",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🧪"
+
+    def miniapp_page(self) -> list:
+        return [
+            ui.section(
+                ui.button("ping", self.strings("p_ping"), self._p_ping, style="primary"),
+                title=self.strings("p_title"),
+                note=self.strings("p_note"),
+            )
+        ]
+
+    async def _p_ping(self) -> str:
+        # A light request: round trip to the Telegram server of the account
+        start = time.perf_counter()
+        await self._client(GetStateRequest())
+        return self.strings("p_pong").format(round((time.perf_counter() - start) * 1000, 1))
 
     @staticmethod
     async def dumpcmd(message: Message) -> None:

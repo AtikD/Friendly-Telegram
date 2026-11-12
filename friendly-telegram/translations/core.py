@@ -113,6 +113,11 @@ class Translator:
     def set_preferred_languages(self, languages):
         self._languages = languages
 
+    @property
+    def languages(self):
+        """Preferred languages, the first one wins (`.setlang`)"""
+        return list(self._languages or [])
+
     def getkey(self, key, lang_code=None):
         locales = []
         for locale, strings in self._data.items():

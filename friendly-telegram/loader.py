@@ -412,7 +412,13 @@ class Modules:
             mod.name = mod.strings["name"]
 
         if hasattr(mod, "strings") and babel is not None:
-            mod.strings = Strings(mod.__module__, mod.strings, babel)
+            # Built-in translations: `strings_ru = {...}` next to `strings`
+            translations = {
+                attr[len("strings_"):]: getattr(mod, attr)
+                for attr in dir(type(mod))
+                if attr.startswith("strings_") and isinstance(getattr(mod, attr, None), dict)
+            }
+            mod.strings = Strings(mod.__module__, mod.strings, babel, translations)
 
         if skip_hook:
             return

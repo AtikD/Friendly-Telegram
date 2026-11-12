@@ -34,7 +34,7 @@
 #   --no-service   don't create systemd service
 #   any other arguments are passed to the userbot on the first run
 
-set -euo pipefail
+set -Eeuo pipefail
 
 REPO_URL="https://github.com/AtikD/Friendly-Telegram"
 SERVICE="friendly-telegram"
@@ -59,6 +59,8 @@ die() {
 	printf 'Log: %s\n' "$LOG" >&2
 	exit 1
 }
+# `set -e` would otherwise exit silently on a failed quiet command
+trap 'die "Installation failed at line $LINENO of install.sh."' ERR
 # Run command quietly, keeping its output in the log
 quiet() { "$@" >>"$LOG" 2>&1; }
 
@@ -95,18 +97,40 @@ fi
 
 ##############################################################################
 
-info "Installing system packages..."
-if command -v apt-get >/dev/null; then
-	quiet $SUDO apt-get update
-	quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ca-certificates ffmpeg dialog
-elif command -v dnf >/dev/null; then
-	quiet $SUDO dnf install -y git curl ca-certificates dialog
-	# ffmpeg is in RPM Fusion on Fedora/RHEL, so it is optional
-	quiet $SUDO dnf install -y ffmpeg || warn "ffmpeg not installed: modules with '# scope: ffmpeg' won't load."
-elif command -v pacman >/dev/null; then
-	quiet $SUDO pacman -Sy --noconfirm --needed git curl ca-certificates ffmpeg dialog
+# Packages the installer and the userbot can't work without
+has_required_packages() {
+	command -v git >/dev/null && command -v curl >/dev/null && command -v dialog >/dev/null &&
+		{ [ -e /etc/ssl/certs/ca-certificates.crt ] || [ -e /etc/pki/tls/certs/ca-bundle.crt ]; }
+}
+
+install_packages() {
+	if command -v apt-get >/dev/null; then
+		quiet $SUDO apt-get update || return 1
+		quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ca-certificates ffmpeg dialog
+	elif command -v dnf >/dev/null; then
+		quiet $SUDO dnf install -y git curl ca-certificates dialog || return 1
+		# ffmpeg is in RPM Fusion on Fedora/RHEL, so it is optional
+		quiet $SUDO dnf install -y ffmpeg || warn "ffmpeg not installed: modules with '# scope: ffmpeg' won't load."
+	elif command -v pacman >/dev/null; then
+		quiet $SUDO pacman -Sy --noconfirm --needed git curl ca-certificates ffmpeg dialog
+	else
+		die "Unsupported distro: apt, dnf or pacman is required."
+	fi
+}
+
+# The package manager isn't touched when everything is installed: it may be
+# broken by unrelated packages (e.g. a half-configured kernel), which would
+# stop the installer, though nothing is needed from it
+if has_required_packages && command -v ffmpeg >/dev/null; then
+	info "System packages are already installed."
 else
-	die "Unsupported distro: apt, dnf or pacman is required."
+	info "Installing system packages..."
+	if ! install_packages; then
+		has_required_packages ||
+			die "System packages installation failed. Fix the package manager and re-run the installer."
+		warn "Package manager reported errors (see $LOG), but the required packages are installed: continuing."
+		KEEP_LOG="yes"
+	fi
 fi
 
 ##############################################################################
@@ -164,9 +188,11 @@ else
 fi
 
 info "Installing dependencies (uv also installs suitable Python)..."
-# cryptg speeds up Telethon a lot, but may have no wheel for rare platforms
-(cd "$INSTALL_DIR" && quiet as_user "$UV" sync --frozen --no-dev --extra speedups) ||
-	(cd "$INSTALL_DIR" && quiet as_user "$UV" sync --frozen --no-dev) ||
+# cryptg speeds up Telethon a lot, but may have no wheel for rare platforms.
+# --inexact keeps packages installed by modules (`# requires:`), otherwise
+# every re-run of the installer would remove them, like the updater does.
+(cd "$INSTALL_DIR" && quiet as_user "$UV" sync --frozen --inexact --no-dev --extra speedups) ||
+	(cd "$INSTALL_DIR" && quiet as_user "$UV" sync --frozen --inexact --no-dev) ||
 	die "Dependencies installation failed."
 
 PYTHON="$INSTALL_DIR/.venv/bin/python"
@@ -251,4 +277,8 @@ else
 	printf '    cd %s && %s run python -m friendly-telegram\n' "$INSTALL_DIR" "$UV"
 fi
 
-rm -f "$LOG"
+if [ "${KEEP_LOG:-no}" = "yes" ]; then
+	printf 'Package manager errors are kept in %s\n' "$LOG"
+else
+	rm -f "$LOG"
+fi

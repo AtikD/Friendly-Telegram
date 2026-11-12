@@ -7,6 +7,7 @@
 """
 
 from .. import loader, utils
+from ..miniapp import ui
 import asyncio
 from datetime import datetime
 import io
@@ -28,7 +29,62 @@ class BackuperMod(loader.Module):
         "notes_backup": "🗃 <b>Backup notes ({})</b>",
         "mods_restored": "✅ <b>Modes restored, restarting</b>",
         "notes_restored": "✅ <b>Notes restored</b>",
+        "p_title": "Back up to Saved Messages",
+        "p_db": "Database",
+        "p_mods": "List of installed modules",
+        "p_notes": "Notes",
+        "p_sent": "Sent to Saved Messages",
+        "p_db_confirm": "Send the database to Saved Messages? It holds the bot token and your settings, don't share it",
+        "p_note": "To restore, reply to a backup file with .restoredb, .restoremods or .restorenotes",
     }
+
+    strings_ru = {
+        "backup_caption": "☝️ <b>Это резервная копия базы. Никому её не отдавайте, в ней личные данные.</b>",
+        "modules_backup": "🗃 <b>Копия списка модулей ({})</b>",
+        "notes_backup": "🗃 <b>Копия заметок ({})</b>",
+        "p_title": "Копия в «Избранное»",
+        "p_db": "База данных",
+        "p_mods": "Список установленных модулей",
+        "p_notes": "Заметки",
+        "p_sent": "Отправлено в «Избранное»",
+        "p_db_confirm": "Отправить базу в «Избранное»? В ней токен бота и ваши настройки, никому её не пересылайте",
+        "p_note": "Чтобы восстановить, ответьте на файл копии командой .restoredb, .restoremods или .restorenotes",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🗄"
+
+    def miniapp_page(self) -> list:
+        s = self.strings
+        return [
+            ui.section(
+                ui.button("db", s("p_db"), self._p_backup_db, confirm=s("p_db_confirm")),
+                ui.button("mods", s("p_mods"), self._p_backup_mods),
+                ui.button("notes", s("p_notes"), self._p_backup_notes),
+                title=s("p_title"),
+                note=s("p_note"),
+            )
+        ]
+
+    async def _p_send(self, data, extension: str, caption: str) -> str:
+        file = io.BytesIO(json.dumps(data).encode("utf-8"))
+        file.name = f"ftg-{extension}-backup-{datetime.now().strftime('%d-%m-%Y-%H-%M')}.{extension}"
+        await self._client.send_file("me", file, caption=caption)
+        return self.strings("p_sent")
+
+    async def _p_backup_db(self) -> str:
+        return await self._p_send(self._db, "db", self.strings("backup_caption"))
+
+    async def _p_backup_mods(self) -> str:
+        loaded = self._db.get("friendly-telegram.modules.loader", "loaded_modules", [])
+        return await self._p_send(
+            {"loaded": loaded, "unloaded": []}, "mods", self.strings("modules_backup").format(len(loaded))
+        )
+
+    async def _p_backup_notes(self) -> str:
+        notes = self._db.get("friendly-telegram.modules.notes", "notes", [])
+        return await self._p_send(notes, "notes", self.strings("notes_backup").format(len(notes)))
 
     async def client_ready(self, client, db):
         self._db = db

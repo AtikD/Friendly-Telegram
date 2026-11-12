@@ -1,0 +1,302 @@
+#    Friendly Telegram (telegram userbot)
+#    Copyright (C) 2018-2022 The Authors
+
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU Affero General Public License as published by
+#    the Free Software Foundation, either version 3 of the License, or
+#    (at your option) any later version.
+
+#    This program is distributed in the hope that it will be useful,
+#    but WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#    GNU Affero General Public License for more details.
+
+#    You should have received a copy of the GNU Affero General Public License
+#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+#    Modded by GeekTG Team
+
+"""Widgets for module pages in the mini app panel
+
+A module gets its own page in the panel by defining `miniapp_page`, which
+returns sections built with these helpers::
+
+    from ..miniapp import ui
+
+    class NotesMod(loader.Module):
+        miniapp_icon = "📝"  # optional, shown in the list of module menus
+
+        def miniapp_page(self):
+            return [
+                ui.section(
+                    ui.toggle("enabled", "Enabled", self.enabled, self._set_enabled),
+                    ui.input("greeting", "Greeting", self.greeting, self._set_greeting),
+                    title="General",
+                ),
+                ui.section(ui.button("clear", "Delete all notes", self._clear,
+                                     style="danger", confirm="Delete all notes?")),
+            ]
+
+        async def _set_enabled(self, value: bool):
+            self.enabled = value
+            return "Saved"  # optional: text of the toast
+
+`miniapp_page` may be sync or async and is called every time the page is shown
+or a control is used, so it always reflects the current state. Callbacks may
+be sync or async too; raise `ui.UIError("text")` to show an error to the user.
+
+Pages are declarative on purpose: modules don't inject HTML or JS into the
+panel, so a module can't break it or the theme, and the panel stays owner-only.
+"""
+
+import inspect
+
+
+class UIError(Exception):
+    """Raised by a callback: its text is shown to the user as an error"""
+
+
+def _widget(widget_type, **fields):
+    return {"type": widget_type, **{k: v for k, v in fields.items() if v is not None}}
+
+
+def section(*items, title=None, note=None):
+    """Group of widgets, like a block in Telegram settings"""
+    return {"title": title, "note": note, "items": [i for i in items if i]}
+
+
+def text(value, hint=False, mono=False):
+    """Paragraph of plain text (`hint` makes it secondary, `mono` is for
+    code and its output)"""
+    return _widget("text", text=str(value), hint=bool(hint), mono=bool(mono))
+
+
+def row(label, value="", url=None, module=None):
+    """Read-only `label: value` row. `url` makes it a link, `module` (class
+    name, e.g. "HelpMod") opens that module in the panel"""
+    return _widget("row", label=str(label), value=str(value), url=url, module=module)
+
+
+def item(id, title, subtitle=None, action=None, on_action=None, confirm=None):
+    """Entry of a list (a user, an alias...) with an optional action on the
+    right, e.g. "Remove". `on_action()` is called without arguments"""
+    if (action is None) != (on_action is None):
+        raise ValueError("Item needs both `action` and `on_action`, or none of them")
+
+    return _widget(
+        "item",
+        id=id,
+        title=str(title),
+        subtitle=None if subtitle is None else str(subtitle),
+        action=None if action is None else str(action),
+        confirm=confirm,
+        _callback=on_action,
+    )
+
+
+def toggle(id, label, value, on_change, doc=None):
+    """Switch. `on_change(value: bool)`"""
+    return _widget("toggle", id=id, label=str(label), value=bool(value), doc=doc, _callback=on_change)
+
+
+def input(
+    id,
+    label,
+    value,
+    on_save,
+    doc=None,
+    placeholder=None,
+    kind="text",
+    max_length=None,
+    submit=None,
+    confirm=None,
+):
+    """Text field with a button. `kind`: text, number or multiline.
+    `on_save(value)` gets `str`, or `int`/`float` for numbers.
+    `submit`: button text instead of "Save" for action fields ("Add", "Run"):
+    such a button is active for any non-empty text, not only a changed one.
+    `confirm`: ask before calling. The page is rendered again after the
+    call, so an "add" field with value "" is emptied by itself"""
+    if kind not in ("text", "number", "multiline"):
+        raise ValueError(f"Unknown input kind {kind!r}")
+
+    return _widget(
+        "input",
+        id=id,
+        label=str(label),
+        value="" if value is None else str(value),
+        doc=doc,
+        placeholder=placeholder,
+        kind=kind,
+        max_length=max_length,
+        submit=submit,
+        confirm=confirm,
+        _callback=on_save,
+    )
+
+
+def select(id, label, value, options, on_change, doc=None):
+    """Choice of one option. `options` are values or `(value, label)` pairs,
+    values are strings. `on_change(value: str)`"""
+    normalized = [
+        {"value": str(o[0]), "label": str(o[1])} if isinstance(o, (tuple, list)) else {"value": str(o), "label": str(o)}
+        for o in options
+    ]
+    return _widget(
+        "select", id=id, label=str(label), value=str(value), options=normalized, doc=doc, _callback=on_change
+    )
+
+
+def button(id, label, on_click, style="default", confirm=None):
+    """Action button. `style`: default, primary or danger.
+    `confirm` asks the user before `on_click()` is called"""
+    if style not in ("default", "primary", "danger"):
+        raise ValueError(f"Unknown button style {style!r}")
+
+    return _widget("button", id=id, label=str(label), style=style, confirm=confirm, _callback=on_click)
+
+
+# ---------------------------------------------------------------- page helpers
+
+_names = {}
+
+
+async def name_of(client, entity_id):
+    """Display name of a user or chat for lists on pages, cached. Falls back
+    to the id: an entity may be unknown to the session"""
+    entity_id = int(entity_id)
+    if entity_id not in _names:
+        try:
+            import telethon
+
+            _names[entity_id] = telethon.utils.get_display_name(await client.get_entity(entity_id)) or str(entity_id)
+        except Exception:
+            return str(entity_id)  # not cached: may resolve later
+
+    return _names[entity_id]
+
+
+async def resolve_user(
+    client,
+    value,
+    empty="Enter a user id or @username",
+    not_found="Can't find {}",
+    not_user="{} is not a user",
+):
+    """User from "@username", "username" or an id typed into a field.
+    Raises `UIError` for anything else (texts can be translated by the caller)"""
+    import telethon
+
+    value = str(value).strip()
+    if not value:
+        raise UIError(empty)
+
+    try:
+        entity = await client.get_entity(int(value) if value.lstrip("-").isdigit() else value)
+    except Exception:
+        raise UIError(not_found.format(value))
+
+    if not isinstance(entity, telethon.tl.types.User):
+        raise UIError(not_user.format(value))
+
+    _names[entity.id] = telethon.utils.get_display_name(entity) or str(entity.id)
+    return entity
+
+
+# ---------------------------------------------------------------- used by the server
+
+INTERACTIVE = {"toggle", "input", "select", "button", "item"}
+
+
+async def render(module):
+    """Call `miniapp_page` of `module` and normalize the result to sections"""
+    page = module.miniapp_page()
+    if inspect.isawaitable(page):
+        page = await page
+
+    if isinstance(page, dict) and "items" in page:
+        page = [page]  # single section
+
+    sections = []
+    loose = []  # widgets outside of sections are grouped together
+    for item in page or []:
+        if not item:
+            continue  # `section(...) if condition else None`, like items in a section
+        if isinstance(item, dict) and "items" in item:
+            if loose:
+                sections.append(section(*loose))
+                loose = []
+            sections.append(item)
+        elif isinstance(item, dict) and "type" in item:
+            loose.append(item)
+        else:
+            raise TypeError(f"Bad item on the page of {type(module).__name__}: {item!r}")
+
+    if loose:
+        sections.append(section(*loose))
+
+    return sections
+
+
+def public(sections):
+    """Sections without callbacks, ready for JSON"""
+    return [
+        {
+            "title": s.get("title"),
+            "note": s.get("note"),
+            "items": [{k: v for k, v in i.items() if not k.startswith("_")} for i in s["items"]],
+        }
+        for s in sections
+    ]
+
+
+def find(sections, widget_id):
+    for s in sections:
+        for widget in s["items"]:
+            # A static item (without action) can't be triggered
+            if widget.get("id") == widget_id and widget["type"] in INTERACTIVE and widget.get("_callback"):
+                return widget
+
+    return None
+
+
+def coerce(widget, value):
+    """Check `value` sent by the panel and convert it to the widget's type"""
+    kind = widget["type"]
+    if kind in ("button", "item"):
+        return None
+
+    if kind == "toggle":
+        if not isinstance(value, bool):
+            raise UIError("Value must be true or false")
+        return value
+
+    if not isinstance(value, str):
+        raise UIError("Value must be a string")
+
+    if kind == "select":
+        if value not in {o["value"] for o in widget["options"]}:
+            raise UIError("Unknown option")
+        return value
+
+    if widget.get("max_length") and len(value) > widget["max_length"]:
+        raise UIError(f"Too long: at most {widget['max_length']} characters")
+
+    if widget.get("kind") == "number":
+        try:
+            number = float(value.strip())
+        except ValueError:
+            raise UIError("Enter a number")
+        return int(number) if number.is_integer() and "." not in value else number
+
+    return value
+
+
+async def call(widget, value):
+    """Run the widget's callback, returns its result (toast text or None)"""
+    callback = widget["_callback"]
+    result = callback() if widget["type"] in ("button", "item") else callback(value)
+    if inspect.isawaitable(result):
+        result = await result
+
+    return result if isinstance(result, str) else None

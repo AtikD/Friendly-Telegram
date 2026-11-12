@@ -9,12 +9,27 @@
 # scope: inline
 
 from .. import loader, main, utils
+from ..miniapp import ui
+import html
 import logging
+import re
+import time
 import git
-from aiogram.types import InlineQueryResultPhoto
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InlineQueryResultPhoto,
+    WebAppInfo,
+)
+from aiogram.types import Message as AiogramMessage
 
 from telethon.utils import get_display_name
 from ..inline import GeekInlineQuery, rand
+
+START_TIME = time.time()
+REFRESH_DATA = "geekinfo:start:refresh"
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +51,86 @@ class GeekInfoMod(loader.Module):
             "<b>{upd}</b>\n\n"
             "<b>{platform}</b>"
         ),
+        "start_owner": (
+            "\n\n<b>⏱ Uptime:</b> {uptime}\n"
+            "<b>🧩 Modules:</b> {modules}\n"
+            "<b>⌨️ Prefix:</b> <code>{prefix}</code>"
+        ),
+        "start_guest": (
+            "\n\n<i>ℹ️ This is the assistant bot of a userbot. "
+            "It works only for its owner, use the button below to contact them.</i>"
+        ),
+        "btn_panel": "🎛 Control panel",
+        "btn_owner": "👤 Owner",
+        "btn_source": "💻 Source code",
+        "btn_refresh": "🔄 Refresh",
+        "refreshed": "✅ Refreshed",
+        "update_required": "⚠️ Update required </b><code>.update</code><b>",
+        "up_to_date": "✅ Up-to-date",
+        "p_title": "Card of .info",
+        "p_send": "Send to Saved Messages",
+        "p_sent": "Sent to Saved Messages",
+        "p_note": "The settings below change the text, buttons and photo. The bot shows this card on /start too",
     }
+
+    strings_ru = {
+        "_custom_msg_doc": "Своё сообщение, ключи: {owner}, {version}, {build}, {upd}, {platform}",
+        "_custom_button_doc": "Свои кнопки.",
+        "_photo_url_doc": "Своё фото для карточки.",
+        "default_message": (
+            "<b>🕶 Юзербот GeekTG</b>\n\n"
+            "<b>🤴 Владелец:</b> {owner}\n"
+            "<b>🔮 Версия:</b> <i>{version}</i>\n"
+            "<b>🧱 Сборка:</b> {build}\n"
+            "<b>{upd}</b>\n\n"
+            "<b>{platform}</b>"
+        ),
+        "start_owner": (
+            "\n\n<b>⏱ Работает:</b> {uptime}\n"
+            "<b>🧩 Модулей:</b> {modules}\n"
+            "<b>⌨️ Префикс:</b> <code>{prefix}</code>"
+        ),
+        "start_guest": (
+            "\n\n<i>ℹ️ Это бот-помощник юзербота. Он работает только для владельца, "
+            "связаться с ним можно кнопкой ниже.</i>"
+        ),
+        "btn_panel": "🎛 Панель управления",
+        "btn_owner": "👤 Владелец",
+        "btn_source": "💻 Исходный код",
+        "btn_refresh": "🔄 Обновить",
+        "refreshed": "✅ Обновлено",
+        "update_required": "⚠️ Нужно обновление </b><code>.update</code><b>",
+        "up_to_date": "✅ Последняя версия",
+        "p_title": "Карточка .info",
+        "p_send": "Отправить в «Избранное»",
+        "p_sent": "Отправлено в «Избранное»",
+        "p_note": "Настройки ниже меняют текст, кнопки и фото. Эту же карточку бот показывает на /start",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🕶"
+
+    def miniapp_page(self) -> list:
+        # Telegram HTML as plain text: the panel shows modules' text as is
+        preview = html.unescape(re.sub(r"<[^>]+>", "", self.build_message()))
+        return [
+            ui.section(
+                ui.text(preview),
+                ui.button("send", self.strings("p_send"), self._p_send, style="primary"),
+                title=self.strings("p_title"),
+                note=self.strings("p_note"),
+            )
+        ]
+
+    async def _p_send(self) -> str:
+        try:
+            await self._client.send_file("me", self.config["photo_url"], caption=self.build_message(), parse_mode="html")
+        except Exception:
+            # Photo url may be unavailable: the card is still useful as text
+            logger.debug("Can't send .info card with photo", exc_info=True)
+            await self._client.send_message("me", self.build_message(), parse_mode="html")
+        return self.strings("p_sent")
 
     def get(self, *args) -> dict:
         return self._db.get(self.strings["name"], *args)
@@ -52,7 +146,7 @@ class GeekInfoMod(loader.Module):
     def __init__(self):
         self.config = loader.ModuleConfig(
             "custom_message",
-            False,
+            "",  # empty: default message; a string, so the panel shows a text field
             lambda: self.strings("_custom_msg_doc"),
             "custom_buttons",
             {"text": "🤵‍♀️ Support chat", "url": "https://t.me/GeekTGChat"},
@@ -69,11 +163,7 @@ class GeekInfoMod(loader.Module):
         try:
             repo = git.Repo()
             diff = repo.git.log(["HEAD..origin", "--oneline"])
-            upd = (
-                "⚠️ Update required </b><code>.update</code><b>"
-                if diff
-                else "✅ Up-to-date"
-            )
+            upd = self.strings("update_required" if diff else "up_to_date")
         except Exception:
             upd = ""
         ver, gitlink = utils.get_git_info()
@@ -83,7 +173,7 @@ class GeekInfoMod(loader.Module):
                 if self.config["custom_message"]
                 else self.strings("default_message")
             ).format(
-                owner=f'<a href="tg://user?id={self._me.id}">{get_display_name(self._me)}</a>',
+                owner=f'<a href="tg://user?id={self._me.id}">{utils.escape_html(get_display_name(self._me))}</a>',
                 version=utils.get_version_raw(),
                 build=f'<a href="{gitlink}">{ver[:8] or "Unknown"}</a>',
                 upd=upd,
@@ -91,7 +181,7 @@ class GeekInfoMod(loader.Module):
             )
         except KeyError:
             return self.strings("default_message").format(
-                owner=f'<a href="tg://user?id={self._me.id}">{get_display_name(self._me)}</a>',
+                owner=f'<a href="tg://user?id={self._me.id}">{utils.escape_html(get_display_name(self._me))}</a>',
                 version=utils.get_version_raw(),
                 build=f'<a href="{gitlink}">{ver[:8] or "Unknown"}</a>',
                 upd=upd,
@@ -132,3 +222,110 @@ class GeekInfoMod(loader.Module):
             reply_markup=self.config["custom_buttons"],
             photo=self.config["photo_url"],
         )
+
+    # ------------------------------------------------- /start menu of the bot
+
+    @staticmethod
+    def _format_uptime(seconds: float) -> str:
+        minutes, _ = divmod(int(seconds), 60)
+        hours, minutes = divmod(minutes, 60)
+        days, hours = divmod(hours, 24)
+        return f"{days}d {hours}h {minutes}m" if days else f"{hours}h {minutes}m"
+
+    def _owner_url(self):
+        username = getattr(self._me, "username", None)
+        if not username:
+            # Accounts with collectible usernames only have `usernames`
+            active = [u.username for u in getattr(self._me, "usernames", None) or [] if u.active]
+            username = active[0] if active else None
+
+        # `tg://user?id=` in a button fails because of privacy settings,
+        # so without username the owner is only linked in the text
+        return f"https://t.me/{username}" if username else None
+
+    def _start_menu(self, owner: bool):
+        """Text and keyboard of the menu, `owner` adds private info and controls"""
+        text = self.build_message()
+        rows = []
+
+        if owner:
+            text += self.strings("start_owner").format(
+                uptime=self._format_uptime(time.time() - START_TIME),
+                modules=len(self.allmodules.modules),
+                prefix=utils.escape_html(
+                    self._db.get(main.__name__, "command_prefix", False) or "."
+                ),
+            )
+
+            miniapp = getattr(self.allmodules, "miniapp", None)
+            if miniapp is not None and miniapp.url:
+                rows.append(
+                    [
+                        InlineKeyboardButton(
+                            text=self.strings("btn_panel"),
+                            web_app=WebAppInfo(url=miniapp.url),
+                        )
+                    ]
+                )
+        else:
+            text += self.strings("start_guest")
+
+        links = []
+        if owner_url := self._owner_url():
+            links.append(InlineKeyboardButton(text=self.strings("btn_owner"), url=owner_url))
+
+        links.append(InlineKeyboardButton(text=self.strings("btn_source"), url=utils.REPO_URL))
+        rows.append(links)
+
+        if owner:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=self.strings("btn_refresh"), callback_data=REFRESH_DATA
+                    )
+                ]
+            )
+
+        return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+    async def aiogram_watcher(self, message: AiogramMessage) -> None:
+        """Answer /start in the bot with the userbot menu"""
+        if not getattr(self, "_me", None) or not message.text or not message.from_user:
+            return  # Polling starts before `client_ready`
+
+        if message.text.split(maxsplit=1)[0].split("@")[0] != "/start":
+            return
+
+        if message.date.timestamp() < self.inline.started_at:
+            return  # Sent before polling, e.g. the userbot's own /start on startup
+
+        text, markup = self._start_menu(message.from_user.id in self.inline._owners())
+
+        try:
+            await message.answer_photo(
+                self.config["photo_url"], caption=text, reply_markup=markup
+            )
+        except TelegramBadRequest:
+            # Photo is unavailable or caption is too long for a photo
+            logger.debug("Can't send /start menu with photo", exc_info=True)
+            await message.answer(text, reply_markup=markup)
+
+    async def start_menu_callback_handler(self, call: CallbackQuery) -> None:
+        """Refresh the /start menu (owner only)"""
+        if call.data != REFRESH_DATA:
+            return
+
+        if not isinstance(call.message, AiogramMessage):
+            return await call.answer()  # Message is too old to be edited
+
+        text, markup = self._start_menu(True)
+
+        try:
+            if call.message.photo:
+                await call.message.edit_caption(caption=text, reply_markup=markup)
+            else:
+                await call.message.edit_text(text, reply_markup=markup)
+        except TelegramBadRequest:
+            pass  # Nothing has changed
+
+        await call.answer(self.strings("refreshed"))

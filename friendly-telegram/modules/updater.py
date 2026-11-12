@@ -30,6 +30,7 @@ from git import Repo, GitCommandError
 from telethon.tl.types import Message
 
 from .. import loader, miniapp, utils
+from ..miniapp import ui
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,77 @@ class UpdaterMod(loader.Module):
             "⚠️ <b>Code is updated, but dependencies were not installed.</b>\n"
             "Run <code>uv sync</code> in the userbot directory, then restart it."
         ),
+        "p_title": "Version",
+        "p_version": "Version",
+        "p_build": "Build",
+        "p_branch": "Branch",
+        "p_origin": "Updates from",
+        "p_check": "Check for updates",
+        "p_latest": "You have the latest version",
+        "p_behind": "New commits: {}. Update on the Status tab",
+        "p_check_failed": "Can't check: {}",
+        "p_note": "Restart and update are on the Status tab: the panel reopens after them",
     }
+
+    strings_ru = {
+        "success": "✅ <b>Перезапуск выполнен!</b>",
+        "restarting_caption": "🔄 <b>Перезапуск...</b>",
+        "downloading": "🔄 <b>Загружаю обновления...</b>",
+        "installing": "🔁 <b>Устанавливаю обновления...</b>",
+        "already_updated": "✅ <b>Обновлений нет!</b>",
+        "p_title": "Версия",
+        "p_version": "Версия",
+        "p_build": "Сборка",
+        "p_branch": "Ветка",
+        "p_origin": "Обновления из",
+        "p_check": "Проверить обновления",
+        "p_latest": "У вас последняя версия",
+        "p_behind": "Новых коммитов: {}. Обновить можно на вкладке «Статус»",
+        "p_check_failed": "Не удалось проверить: {}",
+        "p_note": "Перезапуск и обновление — на вкладке «Статус»: панель после них откроется заново",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🔄"
+
+    def _p_repo(self):
+        return Repo(os.path.dirname(utils.get_base_dir()))
+
+    def miniapp_page(self) -> list:
+        """Version, build and checking for updates"""
+        s = self.strings
+        build, build_url = utils.get_git_info()
+        try:
+            branch = self._p_repo().active_branch.name
+        except Exception:
+            branch = "?"
+
+        origin = self.config["GIT_ORIGIN_URL"]
+        return [
+            ui.section(
+                ui.row(s("p_version"), utils.get_version_raw()),
+                ui.row(s("p_build"), build[:7] or "?", url=build_url or None),
+                ui.row(s("p_branch"), branch),
+                ui.row(s("p_origin"), origin.split("://", 1)[-1], url=origin if origin.startswith("https://") else None),
+                ui.button("check", s("p_check"), self._p_check),
+                title=s("p_title"),
+                note=s("p_note"),
+            )
+        ]
+
+    async def _p_check(self) -> str:
+        def behind():
+            repo = self._p_repo()
+            repo.remote("origin").fetch()
+            return len(list(repo.iter_commits(f"HEAD..origin/{repo.active_branch.name}")))
+
+        try:
+            count = await utils.run_sync(behind)
+        except Exception as e:
+            raise ui.UIError(self.strings("p_check_failed").format(e))
+
+        return self.strings("p_behind").format(count) if count else self.strings("p_latest")
 
     def __init__(self):
         self.config = loader.ModuleConfig(

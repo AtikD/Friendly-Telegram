@@ -326,6 +326,7 @@ class InlineManager:
         self._markup_ttl = 60 * 60 * 24
 
         self.init_complete = False
+        self.started_at = 0
 
         self.bot = None
         self._dp = None
@@ -658,6 +659,10 @@ class InlineManager:
             return False
 
         await self._client.delete_messages(self.bot_username, m)
+
+        # Messages sent before this moment (like our own /start above) are
+        # still delivered by polling, handlers use it to skip stale ones
+        self.started_at = time.time()
 
         # Register required event handlers inside aiogram
         self._dp.inline_query.register(self._inline_handler)

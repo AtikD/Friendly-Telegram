@@ -21,7 +21,8 @@ import logging
 
 import telethon
 
-from .. import loader, utils
+from .. import loader, main, utils
+from ..miniapp import ui
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,62 @@ class NoCollisionsMod(loader.Module):
         "name": "Anti-collisions",
         "killed": "<b>All userbots killed</b>",
         "deadbeff": "<code>DEADBEEF</code>",
+        "p_title": "Other userbots on this account",
+        "p_text": (
+            "If the same account runs another userbot (an old install, a second "
+            "server), commands are answered twice and the session may be revoked."
+        ),
+        "p_run": "Stop all userbots on this account",
+        "p_confirm": (
+            "Stop all userbots on this account? This one stops too: under systemd it "
+            "starts again by itself, a console run has to be started by hand"
+        ),
+        "p_started": "Started, see Saved Messages",
+        "p_note": "Like .cleanbots",
     }
+
+    strings_ru = {
+        "killed": "<b>Все юзерботы остановлены</b>",
+        "p_title": "Другие юзерботы на аккаунте",
+        "p_text": (
+            "Если на этом же аккаунте работает другой юзербот (старая установка, "
+            "второй сервер), команды выполняются дважды, а сессию могут отозвать."
+        ),
+        "p_run": "Остановить все юзерботы на аккаунте",
+        "p_confirm": (
+            "Остановить все юзерботы на аккаунте? Этот тоже остановится: под systemd "
+            "он запустится сам, запущенный в консоли придётся запустить вручную"
+        ),
+        "p_started": "Запущено, смотрите «Избранное»",
+        "p_note": "Как .cleanbots",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🛡"
+
+    def miniapp_page(self) -> list:
+        s = self.strings
+        return [
+            ui.section(
+                ui.text(s("p_text")),
+                ui.button("clean", s("p_run"), self._p_clean, style="danger", confirm=s("p_confirm")),
+                title=s("p_title"),
+                note=s("p_note"),
+            )
+        ]
+
+    async def _p_clean(self) -> str:
+        # A real command message: other userbots on the account see it too
+        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
+        message = await self._client.send_message("me", f"{prefix}cleanbots")
+        # It waits 5 s and may disconnect this client: not inside the request
+        asyncio.ensure_future(self.cleanbotscmd(message))
+        return self.strings("p_started")
+
+    async def client_ready(self, client, db) -> None:
+        self._client = client
+        self._db = db
 
     @loader.owner
     async def cleanbotscmd(self, message):

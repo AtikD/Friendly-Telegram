@@ -19,13 +19,30 @@
 
 
 class Strings:
-    def __init__(self, prefix, strings, babel):
+    """Strings of a module: a langpack (`.dllangpack`) wins, then the module's
+    own translation (`strings_ru = {...}` next to `strings`), then `strings`.
+    The language is the one set with `.setlang` (or in the panel)"""
+
+    def __init__(self, prefix, strings, babel, translations=None):
         self._prefix = prefix
         self._strings = strings
         self._babel = babel
+        # {"ru": {...}} from `strings_ru` etc.
+        self._translations = translations or {}
 
     def __getitem__(self, key):
         return self._babel.getkey(self._prefix + key) or self._strings[key]
+
+    def _builtin(self, key, lang_code):
+        languages = [lang_code] if lang_code else getattr(self._babel, "languages", [])
+        for language in languages:
+            language = str(language).split("-")[0].split("_")[0].lower()
+            if language == "en":
+                break  # `strings` are English: a later preference must not win
+            if key in self._translations.get(language, {}):
+                return self._translations[language][key]
+
+        return None
 
     def __call__(self, key, message=None):
         if isinstance(message, str):
@@ -35,7 +52,9 @@ class Strings:
         else:
             lang_code = getattr(getattr(message, "sender", None), "lang_code", None)
         return (
-            self._babel.getkey(f"{self._prefix}.{key}", lang_code) or self._strings[key]
+            self._babel.getkey(f"{self._prefix}.{key}", lang_code)
+            or self._builtin(key, lang_code)
+            or self._strings[key]
         )
 
     def __iter__(self):

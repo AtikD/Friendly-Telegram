@@ -17,8 +17,94 @@
 #    Modded by GeekTG Team
 
 import logging
+import os
+import sys
 
 _formatter = logging.Formatter
+
+RESET = "\033[0m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
+RED = "\033[31m"
+GREEN = "\033[32m"
+YELLOW = "\033[33m"
+BLUE = "\033[34m"
+MAGENTA = "\033[35m"
+CYAN = "\033[36m"
+
+LEVEL_COLORS = {
+    logging.DEBUG: DIM,
+    logging.INFO: GREEN,
+    logging.WARNING: YELLOW,
+    logging.ERROR: RED,
+    logging.CRITICAL: BOLD + RED,
+}
+
+
+def use_color(stream=None) -> bool:
+    """Whether `stream` is a terminal which shows colors.
+    Honours https://no-color.org and FORCE_COLOR"""
+    if os.environ.get("NO_COLOR"):
+        return False
+
+    if os.environ.get("FORCE_COLOR"):
+        return True
+
+    stream = stream or sys.stdout
+    return (
+        hasattr(stream, "isatty")
+        and stream.isatty()
+        and os.environ.get("TERM") != "dumb"
+    )
+
+
+def paint(text: str, *codes: str, stream=None) -> str:
+    """Wrap `text` in ANSI `codes`, if `stream` (stdout by default) shows colors"""
+    if not codes or not use_color(stream):
+        return text
+
+    return "".join(codes) + text + RESET
+
+
+class ColorStreamHandler(logging.StreamHandler):
+    """Colors records only when writing to the terminal.
+
+    `format()` stays plain, because the memory buffer reuses it for `.logs`
+    and the mini app panel, where escape codes would be garbage."""
+
+    def __init__(self, stream=None):
+        super().__init__(stream)
+        self.color = use_color(self.stream)
+
+    def colorize(self, record: logging.LogRecord, text: str) -> str:
+        level_color = LEVEL_COLORS.get(record.levelno, "")
+        prefix = f"{record.levelname}:{record.name}:"
+        if not text.startswith(prefix):
+            return level_color + text + RESET if level_color else text
+
+        body = text[len(prefix):]
+        if record.levelno >= logging.ERROR:
+            body = RED + body + RESET  # including traceback
+        elif record.levelno <= logging.DEBUG:
+            body = DIM + body + RESET
+
+        return (
+            f"{BOLD}{level_color}{record.levelname}{RESET}"
+            f"{DIM}:{RESET}{CYAN}{record.name}{RESET}{DIM}:{RESET}{body}"
+        )
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = self.format(record)
+            if self.color:
+                msg = self.colorize(record, msg)
+
+            self.stream.write(msg + self.terminator)
+            self.flush()
+        except RecursionError:
+            raise
+        except Exception:
+            self.handleError(record)
 
 
 class MemoryHandler(logging.Handler):
@@ -85,7 +171,7 @@ def get_memory_handler():
 
 def init():
     formatter = _formatter(logging.BASIC_FORMAT, "")
-    handler = logging.StreamHandler()
+    handler = ColorStreamHandler()
     handler.setFormatter(formatter)
     logging.getLogger().handlers = []
     logging.getLogger().addHandler(MemoryHandler(handler, 2500))

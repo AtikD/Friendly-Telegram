@@ -1,17 +1,236 @@
 "use strict";
 
 const tg = window.Telegram && window.Telegram.WebApp;
-const $ = (sel) => document.querySelector(sel);
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const SVG_NS = "http://www.w3.org/2000/svg";
+const TABS = ["status", "modules", "logs"];
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// A view waits this long for its data, so it slides in already filled
+const WAIT_FOR_DATA = 350;
 
 const state = {
   tab: "status",
   modules: [],
   prefix: ".",
   current: null, // module opened in details view
+  moduleData: null, // its page and config, kept to re-render on language change
+  status: null,
   logLevel: "INFO",
+  logLines: null,
+  lastLogTime: 0, // newer lines are highlighted after refresh
   uptimeBase: 0,
   uptimeAt: 0,
 };
+
+/* ---------------------------------------------------------------- i18n */
+
+// Russian plural: 1 модуль, 2 модуля, 5 модулей
+function ruPlural(n, one, few, many) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+const I18N = {
+  en: {
+    "tab.status": "Status",
+    "tab.modules": "Modules",
+    "tab.logs": "Logs",
+    "status.uptime": "Uptime",
+    "status.running": "running without a restart",
+    "status.version": "Version",
+    "status.build": "Build",
+    "status.modules": "Modules",
+    "status.bot": "Inline bot",
+    "status.bot_missing": "not ready",
+    "status.check": "Check for updates",
+    "status.update": "Install updates and restart",
+    "status.restart": "Restart userbot",
+    "status.note": "After a restart or update the result is posted to your Saved Messages.",
+    "status.language": "Language",
+    "status.language_note": "The userbot uses the same language, like .setlang",
+    "status.latest": "You have the latest version.",
+    "status.behind": ({ n }) => `${n} new ${n === 1 ? "commit" : "commits"}:`,
+    "status.build_unknown": "unknown",
+    "confirm.update": "Install updates and restart the userbot?",
+    "confirm.restart": "Restart the userbot?",
+    "blocked.title": "Open the panel from Telegram",
+    "blocked.text": "Use the Panel button in the chat with your userbot's inline bot, or send .panel",
+    "blocked.updating": "Updating the userbot",
+    "blocked.restarting": "Restarting the userbot",
+    "blocked.after_restart":
+      "The result will be posted to your Saved Messages. The panel address changes after a restart, " +
+      "so close this window and open the panel from the bot menu again in a minute.",
+    "modules.source": "Module name or link to .py file",
+    "modules.install": "Install",
+    "modules.search": "Search modules",
+    "modules.menus": "Menus",
+    "modules.installed": "Installed",
+    "modules.core": "Built in",
+    "modules.badge": "Menu",
+    "modules.not_found": "Nothing found.",
+    "modules.no_core": "No built-in modules loaded.",
+    "modules.no_external": "No modules installed yet. Enter a module name above to add one.",
+    "modules.commands": ({ n }) => (n ? `${n} ${n === 1 ? "command" : "commands"}` : "no commands"),
+    "modules.installed_toast": ({ names }) => `Installed ${names}`,
+    "modules.installed_one": "Module installed",
+    "module.settings": "Settings",
+    "module.commands": "Commands",
+    "module.unload": "Unload module",
+    "module.no_commands": "This module has no commands.",
+    "module.unload_confirm": ({ name }) => `Unload ${name}? It won't be loaded after restart.`,
+    "module.unloaded": ({ name }) => `${name} unloaded`,
+    "module.unsupported": ({ type }) => `Unsupported widget: ${type}`,
+    "config.save": "Save",
+    "config.reset": "Reset",
+    "config.default": ({ value }) => `Default: ${value}`,
+    "config.on": "on",
+    "config.off": "off",
+    "config.empty": "empty",
+    "config.as_text": "Edit as text",
+    "config.as_typed": "Use the switch / field",
+    "config.literal": "Python literal: 'text', 10, True, [1, 2]",
+    "config.saved": ({ key }) => `${key} saved`,
+    "config.reset_done": ({ key }) => `${key} reset to default`,
+    "logs.level": "Minimum level",
+    "logs.refresh": "Refresh logs",
+    "logs.empty": "No log entries at this level.",
+    "logs.no_new": "No new entries",
+    "error.access": "Access denied",
+    "error.request": ({ status }) => `Request failed (${status})`,
+  },
+  ru: {
+    "tab.status": "Статус",
+    "tab.modules": "Модули",
+    "tab.logs": "Логи",
+    "status.uptime": "Время работы",
+    "status.running": "работает без перезапуска",
+    "status.version": "Версия",
+    "status.build": "Сборка",
+    "status.modules": "Модули",
+    "status.bot": "Инлайн-бот",
+    "status.bot_missing": "не готов",
+    "status.check": "Проверить обновления",
+    "status.update": "Обновить и перезапустить",
+    "status.restart": "Перезапустить юзербот",
+    "status.note": "После перезапуска или обновления результат придёт в «Избранное».",
+    "status.language": "Язык",
+    "status.language_note": "Юзербот использует тот же язык, что и .setlang",
+    "status.latest": "У вас последняя версия.",
+    "status.behind": ({ n }) => `${n} ${ruPlural(n, "новый коммит", "новых коммита", "новых коммитов")}:`,
+    "status.build_unknown": "неизвестно",
+    "confirm.update": "Установить обновления и перезапустить юзербот?",
+    "confirm.restart": "Перезапустить юзербот?",
+    "blocked.title": "Откройте панель из Telegram",
+    "blocked.text": "Нажмите кнопку Panel в чате с инлайн-ботом юзербота или отправьте .panel",
+    "blocked.updating": "Юзербот обновляется",
+    "blocked.restarting": "Юзербот перезапускается",
+    "blocked.after_restart":
+      "Результат придёт в «Избранное». После перезапуска адрес панели меняется: закройте это окно " +
+      "и через минуту снова откройте панель из меню бота.",
+    "modules.source": "Название модуля или ссылка на .py",
+    "modules.install": "Установить",
+    "modules.search": "Поиск модулей",
+    "modules.menus": "Меню",
+    "modules.installed": "Установленные",
+    "modules.core": "Встроенные",
+    "modules.badge": "Меню",
+    "modules.not_found": "Ничего не найдено.",
+    "modules.no_core": "Встроенные модули не загружены.",
+    "modules.no_external": "Модулей пока нет. Введите название модуля выше, чтобы установить.",
+    "modules.commands": ({ n }) => (n ? `${n} ${ruPlural(n, "команда", "команды", "команд")}` : "нет команд"),
+    "modules.installed_toast": ({ names }) => `Установлено: ${names}`,
+    "modules.installed_one": "Модуль установлен",
+    "module.settings": "Настройки",
+    "module.commands": "Команды",
+    "module.unload": "Выгрузить модуль",
+    "module.no_commands": "У модуля нет команд.",
+    "module.unload_confirm": ({ name }) => `Выгрузить ${name}? После перезапуска он не загрузится.`,
+    "module.unloaded": ({ name }) => `${name} выгружен`,
+    "module.unsupported": ({ type }) => `Неизвестный виджет: ${type}`,
+    "config.save": "Сохранить",
+    "config.reset": "Сбросить",
+    "config.default": ({ value }) => `По умолчанию: ${value}`,
+    "config.on": "вкл",
+    "config.off": "выкл",
+    "config.empty": "пусто",
+    "config.as_text": "Как текст",
+    "config.as_typed": "Обычный режим",
+    "config.literal": "Литерал Python: 'текст', 10, True, [1, 2]",
+    "config.saved": ({ key }) => `${key}: сохранено`,
+    "config.reset_done": ({ key }) => `${key}: сброшено`,
+    "logs.level": "Минимальный уровень",
+    "logs.refresh": "Обновить логи",
+    "logs.empty": "Нет записей этого уровня.",
+    "logs.no_new": "Новых записей нет",
+    "error.access": "Нет доступа",
+    "error.request": ({ status }) => `Ошибка запроса (${status})`,
+  },
+};
+
+let lang = "en";
+
+function t(key, vars = {}) {
+  const value = (I18N[lang] && I18N[lang][key]) || I18N.en[key];
+  if (value === undefined) return key;
+  return typeof value === "function" ? value(vars) : value;
+}
+
+// Before the saved choice is loaded: the language of the Telegram app
+function detectLanguage() {
+  const user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+  const code = (user && user.language_code) || navigator.language || "en";
+  return code.toLowerCase().startsWith("ru") ? "ru" : "en";
+}
+
+function applyLanguage(code) {
+  if (!I18N[code]) code = "en";
+  const changed = code !== lang;
+  lang = code;
+  document.documentElement.lang = code;
+  $("#language").value = code;
+  $$("[data-i18n]").forEach((n) => (n.textContent = t(n.dataset.i18n)));
+  $$("[data-i18n-placeholder]").forEach((n) => n.setAttribute("placeholder", t(n.dataset.i18nPlaceholder)));
+  $$("[data-i18n-label]").forEach((n) => n.setAttribute("aria-label", t(n.dataset.i18nLabel)));
+  if (!changed) return;
+
+  // Re-render what was built from data, without new requests
+  if (state.status) renderStatus(state.status);
+  if (state.modules.length) renderModules();
+  if (state.current) {
+    renderModuleHead(state.current);
+    if (state.moduleData) renderModuleData(state.current, state.moduleData);
+  }
+  if (state.logLines) renderLogs(state.logLines, { keepNew: true });
+  if ($("#updates-wrap").classList.contains("open")) $("#updates-wrap").classList.remove("open");
+  requestAnimationFrame(() => placeAllPills(true));
+}
+
+/* ---------------------------------------------------------------- telegram helpers */
+
+const haptic = {
+  select() {
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+  },
+  impact(style = "light") {
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred(style);
+  },
+  notify(type) {
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(type);
+  },
+};
+
+// Methods missing in old clients throw or log warnings: they are optional
+function tgCall(method, ...args) {
+  try {
+    if (tg && typeof tg[method] === "function") tg[method](...args);
+  } catch (e) {
+    /* unsupported by this client */
+  }
+}
 
 /* ---------------------------------------------------------------- api */
 
@@ -35,35 +254,122 @@ async function api(path, { method = "GET", body } = {}) {
   }
 
   if (res.status === 401 || res.status === 403) {
-    throw new AccessError(data.error || "Access denied");
+    throw new AccessError(data.error || t("error.access"));
   }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error(data.error || t("error.request", { status: res.status }));
   return data;
 }
+
+const enc = encodeURIComponent;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /* ---------------------------------------------------------------- ui helpers */
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
     if (key === "class") node.className = value;
     else if (key === "text") node.textContent = value;
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value);
+    else node.setAttribute(key, value === true ? "" : value);
   }
   for (const child of children) if (child) node.append(child);
   return node;
 }
 
+function chevron() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 8 13");
+  svg.setAttribute("class", "chevron");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", "M1.5 1.5 6.5 6.5 1.5 11.5");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "2");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+
+// Play a CSS animation class on `node` once. The class is removed at the
+// end: otherwise the animation replays every time the view is shown again
+function replay(node, cls) {
+  if (!node || reducedMotion) return;
+  node.classList.remove(cls);
+  void node.offsetWidth; // reflow, so the animation starts again
+  node.classList.add(cls);
+  const done = (e) => {
+    if (e.target !== node) return; // animations of children bubble up
+    node.classList.remove(cls);
+    node.removeEventListener("animationend", done);
+  };
+  node.addEventListener("animationend", done);
+}
+
+const flash = (node) => replay(node, "flash");
+const shake = (node) => replay(node, "shake");
+const fadeIn = (node) => replay(node, "fade-in");
+
+// Children of `node` appear one after another (first screen only)
+function stagger(node) {
+  if (reducedMotion) return;
+  const children = [...node.children];
+  children.forEach((child, i) => child.style.setProperty("--i", i));
+  node.classList.add("stagger-items");
+  const total = 380 + Math.min(children.length, 14) * 28 + 80;
+  setTimeout(() => node.classList.remove("stagger-items"), total);
+}
+
+// Sliding highlight under the active button of a segmented control
+function placePill(container, active, instant = false) {
+  const pill = $(".pill", container);
+  if (!pill || !active || !active.offsetWidth) return;
+  if (instant) pill.style.transition = "none";
+  pill.style.width = active.offsetWidth + "px";
+  pill.style.height = active.offsetHeight + "px";
+  pill.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+  if (instant) {
+    void pill.offsetWidth;
+    pill.style.transition = "";
+  }
+}
+
+function placeAllPills(instant = false) {
+  placePill($(".tabs"), $(".tabs button[aria-selected='true']"), instant);
+  placePill($(".levels"), $(".levels button[aria-checked='true']"), instant);
+}
+
 let toastTimer = null;
+let toastLeaveTimer = null;
 function toast(text, isError = false) {
   const node = $("#toast");
+  clearTimeout(toastTimer);
+  clearTimeout(toastLeaveTimer);
   node.textContent = text;
   node.classList.toggle("error", isError);
+  node.classList.remove("leaving");
   node.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (node.hidden = true), isError ? 5000 : 2500);
-  if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(isError ? "error" : "success");
+  if (!reducedMotion) {
+    node.classList.add("entering");
+    requestAnimationFrame(() => requestAnimationFrame(() => node.classList.remove("entering")));
+  }
+  toastTimer = setTimeout(hideToast, isError ? 5000 : 2600);
+  haptic.notify(isError ? "error" : "success");
+}
+
+function hideToast() {
+  const node = $("#toast");
+  node.classList.add("leaving");
+  toastLeaveTimer = setTimeout(
+    () => {
+      node.hidden = true;
+      node.classList.remove("leaving");
+    },
+    reducedMotion ? 0 : 240
+  );
 }
 
 function confirmAction(text) {
@@ -79,52 +385,127 @@ function handleError(err) {
 }
 
 function showBlocked(title, text) {
-  document.querySelectorAll(".view").forEach((v) => (v.hidden = true));
+  navToken++;
+  $$(".view").forEach((v) => (v.hidden = true));
   $(".tabs").classList.add("hidden");
+  document.body.classList.remove("has-bottom-bar");
   if (title) $("#blocked-title").textContent = title;
   if (text) $("#blocked-text").textContent = text;
-  $("#view-blocked").hidden = false;
+  const view = $("#view-blocked");
+  view.hidden = false;
+  replay(view, "enter-fade");
   if (tg) tg.BackButton.hide();
 }
 
 async function withBusy(button, fn) {
   button.disabled = true;
+  button.classList.add("busy");
   try {
     return await fn();
   } finally {
     button.disabled = false;
+    button.classList.remove("busy");
   }
+}
+
+function autoGrow(textarea) {
+  const fit = () => {
+    textarea.style.height = "auto";
+    textarea.style.height = textarea.scrollHeight + "px";
+  };
+  textarea.addEventListener("input", fit);
+  requestAnimationFrame(fit);
 }
 
 /* ---------------------------------------------------------------- navigation */
 
-function showView(name) {
-  document.querySelectorAll(".view").forEach((v) => (v.hidden = v.dataset.view !== name));
+const VIEW_ANIMATIONS = ["enter-fade", "enter-right", "enter-left", "enter-push", "enter-pop"];
+
+// Increased by every navigation: late responses of a page the user has
+// already left must not switch the view back
+let navToken = 0;
+
+function showView(name, animation = "fade") {
+  let shown = null;
+  for (const view of $$(".view")) {
+    view.hidden = view.dataset.view !== name;
+    view.classList.remove(...VIEW_ANIMATIONS);
+    if (!view.hidden) shown = view;
+  }
+  document.body.classList.toggle("has-bottom-bar", name === "logs");
   window.scrollTo(0, 0);
+  if (shown && animation) replay(shown, "enter-" + animation);
 }
 
-function selectTab(tab) {
+/* The view slides in as one piece: its data is rendered first (waiting at
+   most WAIT_FOR_DATA), so content doesn't jump or animate inside a moving
+   view. Data that comes later only fades in, in `fadeTargets`. */
+async function navigate(token, view, animation, request, onData, { fadeTargets = [], after } = {}) {
+  let data = null;
+  let failed = null;
+  const settled = request.then(
+    (d) => (data = d),
+    (e) => (failed = e || new Error("Failed"))
+  );
+  await Promise.race([settled, sleep(WAIT_FOR_DATA)]);
+  if (token !== navToken) return;
+
+  if (data) onData(data);
+  showView(view, animation);
+  if (data && after) after(false);
+  if (data || failed) return failed && handleError(failed);
+
+  await settled;
+  if (token !== navToken) return;
+  if (failed) return handleError(failed);
+  onData(data);
+  fadeTargets.forEach((target) => fadeIn($(target)));
+  if (after) after(true);
+}
+
+function selectTab(tab, initial = false) {
+  const token = ++navToken;
+  const from = TABS.indexOf(state.tab);
+  const to = TABS.indexOf(tab);
+  let animation = to > from ? "right" : to < from ? "left" : "fade";
+  if (state.current && tab === "modules") animation = "pop";
+  if (initial) animation = null; // the first screen uses its own entrance
+  if (tab !== state.tab) haptic.select();
+
   state.tab = tab;
-  document.querySelectorAll(".tabs button").forEach((b) => {
-    b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-  });
+  $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+  placePill($(".tabs"), $(`.tabs button[data-tab="${tab}"]`), initial);
   closeModule();
-  showView(tab);
-  if (tab === "status") loadStatus().catch(handleError);
-  if (tab === "modules") loadModules().catch(handleError);
-  if (tab === "logs") loadLogs().catch(handleError);
-}
 
-function openModule(module) {
-  state.current = module;
-  renderModule(module);
-  showView("module");
-  if (tg) tg.BackButton.show();
+  if (tab === "status") {
+    // Already filled: show at once and refresh the numbers in place
+    showView("status", animation);
+    loadStatus().catch(handleError);
+  } else if (tab === "modules") {
+    if (state.modules.length) {
+      renderModules();
+      showView("modules", animation);
+      fetchModules()
+        .then((data) => token === navToken && applyModules(data))
+        .catch(handleError);
+    } else {
+      navigate(token, "modules", animation, fetchModules(), applyModules, { fadeTargets: ["#module-lists"] });
+    }
+  } else if (tab === "logs") {
+    navigate(token, "logs", animation, fetchLogs(), (data) => renderLogs(data, { initial: true }), {
+      fadeTargets: ["#logs"],
+      after: () => {
+        placePill($(".levels"), $(".levels button[aria-checked='true']"), true);
+        scrollLogsDown(false);
+      },
+    });
+  }
 }
 
 function closeModule() {
   if (!state.current) return;
   state.current = null;
+  state.moduleData = null;
   if (tg) tg.BackButton.hide();
 }
 
@@ -143,70 +524,104 @@ function tickUptime() {
   $("#uptime").textContent = formatUptime(seconds);
 }
 
-async function loadStatus() {
-  const s = await api("/api/status");
-  $("#acc-name").textContent = s.account.name;
-  $("#acc-user").textContent = s.account.username ? "@" + s.account.username : `id ${s.account.id}`;
-  $("#st-version").textContent = s.version;
-  const build = $("#st-build");
-  build.textContent = s.build || "unknown";
+// Fill a placeholder: only the first time it fades in from the skeleton
+function fill(selector, text) {
+  const node = $(selector);
+  node.textContent = text;
+  if (node.classList.contains("skeleton")) {
+    node.classList.remove("skeleton");
+    replay(node, "loaded");
+  }
+  return node;
+}
+
+function renderStatus(s) {
+  fill("#acc-name", s.account.name);
+  fill("#acc-user", s.account.username ? "@" + s.account.username : `id ${s.account.id}`);
+  fill("#st-version", s.version);
+  const build = fill("#st-build", s.build || t("status.build_unknown"));
   if (s.build_url) build.href = s.build_url;
   else build.removeAttribute("href");
-  $("#st-modules").textContent = s.modules;
-  $("#st-bot").textContent = s.bot ? "@" + s.bot : "not ready";
-  $("#st-python").textContent = s.python;
-  $("#st-telethon").textContent = s.telethon;
-  $("#st-aiogram").textContent = s.aiogram;
+  fill("#st-modules", s.modules);
+  fill("#st-bot", s.bot ? "@" + s.bot : t("status.bot_missing"));
+  fill("#st-python", s.python);
+  fill("#st-telethon", s.telethon);
+  fill("#st-aiogram", s.aiogram);
+}
+
+async function loadStatus() {
+  const s = await api("/api/status");
+  const first = !state.status;
+  state.status = s;
+  // The panel shares the language with the userbot (.setlang). If it was
+  // never set, the Telegram language becomes the language of both
+  if (s.language && s.language !== lang) applyLanguage(s.language);
+  else if (!s.language) api("/api/language", { method: "POST", body: { language: lang } }).catch(() => {});
+  renderStatus(s);
+
   state.uptimeBase = s.uptime;
   state.uptimeAt = Date.now();
   tickUptime();
+  if (first) {
+    replay($("#uptime"), "loaded");
+    stagger($("#status-info"));
+  }
+}
+
+async function setLanguage(code) {
+  haptic.select();
+  applyLanguage(code);
+  await api("/api/language", { method: "POST", body: { language: code } });
 }
 
 async function checkUpdates() {
   const box = $("#updates");
   const data = await api("/api/update/check", { method: "POST" });
   box.replaceChildren();
-  box.hidden = false;
 
   if (!data.behind) {
-    box.append(el("p", { text: "You have the latest version." }));
+    box.append(el("p", { text: t("status.latest") }));
     $("#btn-update").hidden = true;
-    return;
+  } else {
+    box.append(el("p", { text: t("status.behind", { n: data.behind }) }));
+    const list = el("ul");
+    for (const c of data.commits) {
+      list.append(el("li", {}, el("span", { class: "sha", text: c.sha }), c.message));
+    }
+    box.append(list);
+    $("#btn-update").hidden = false;
+    flash($("#btn-update"));
   }
-
-  box.append(el("p", { text: `${data.behind} new ${data.behind === 1 ? "commit" : "commits"}:` }));
-  const list = el("ul");
-  for (const c of data.commits) {
-    list.append(el("li", {}, el("span", { class: "sha", text: c.sha }), c.message));
-  }
-  box.append(list);
-  $("#btn-update").hidden = false;
+  $("#updates-wrap").classList.add("open");
 }
 
 async function runRestart(kind) {
   const isUpdate = kind === "update";
-  const ok = await confirmAction(
-    isUpdate ? "Install updates and restart the userbot?" : "Restart the userbot?"
-  );
+  const ok = await confirmAction(t(isUpdate ? "confirm.update" : "confirm.restart"));
   if (!ok) return;
 
   await api(isUpdate ? "/api/update" : "/api/restart", { method: "POST" });
   // The tunnel gets a new address after restart, so this page can't
   // reconnect: the bot menu button is updated with the new one
-  showBlocked(
-    isUpdate ? "Updating the userbot" : "Restarting the userbot",
-    "The result will be posted to your Saved Messages. The panel address changes " +
-      "after a restart, so close this window and open the panel from the bot menu again in a minute."
-  );
+  showBlocked(t(isUpdate ? "blocked.updating" : "blocked.restarting"), t("blocked.after_restart"));
 }
 
 /* ---------------------------------------------------------------- modules */
 
-async function loadModules() {
-  const data = await api("/api/modules");
+const fetchModules = () => api("/api/modules");
+
+function applyModules(data) {
   state.modules = data.modules;
   state.prefix = data.prefix;
   renderModules();
+}
+
+async function loadModules() {
+  applyModules(await fetchModules());
+}
+
+function moduleIcon(m) {
+  return m.icon ? el("span", { class: "module-icon", text: m.icon }) : null;
 }
 
 function renderModules() {
@@ -216,36 +631,50 @@ function renderModules() {
     m.name.toLowerCase().includes(query) ||
     m.commands.some((c) => c.name.toLowerCase().includes(query));
 
+  // Modules with their own page in the panel
+  const menus = state.modules.filter((m) => m.page && match(m));
+  $("#list-menus").replaceChildren(
+    ...menus.map((m) =>
+      el(
+        "button",
+        { class: "row module-row", type: "button", onclick: () => openModule(m) },
+        el("span", { class: "title" }, moduleIcon(m) || el("span", { class: "module-icon", text: "▦" }), m.name),
+        chevron()
+      )
+    )
+  );
+  $("#menus-title").hidden = !menus.length;
+
   for (const [target, core] of [["#list-external", false], ["#list-core", true]]) {
     const list = $(target);
-    list.replaceChildren();
     const items = state.modules.filter((m) => m.core === core && match(m));
 
     if (!items.length) {
-      list.append(
+      list.replaceChildren(
         el("p", {
           class: "empty",
-          text: query
-            ? "Nothing found."
-            : core
-              ? "No built-in modules loaded."
-              : "No modules installed yet. Enter a module name above to add one.",
+          text: query ? t("modules.not_found") : core ? t("modules.no_core") : t("modules.no_external"),
         })
       );
       continue;
     }
 
-    for (const m of items) {
-      const count = m.commands.length;
-      list.append(
+    list.replaceChildren(
+      ...items.map((m) =>
         el(
           "button",
-          { class: "row module-row", onclick: () => openModule(m) },
-          el("span", { class: "title", text: m.name }),
-          el("span", { class: "meta", text: count ? `${count} ${count === 1 ? "command" : "commands"}` : "no commands" })
+          { class: "row module-row", type: "button", onclick: () => openModule(m) },
+          el("span", { class: "title" }, moduleIcon(m), m.name),
+          el(
+            "span",
+            { class: "meta" },
+            m.page ? el("span", { class: "badge", text: t("modules.badge") }) : null,
+            t("modules.commands", { n: m.commands.length }),
+            chevron()
+          )
         )
-      );
-    }
+      )
+    );
   }
 }
 
@@ -253,19 +682,80 @@ async function installModule(event) {
   event.preventDefault();
   const input = $("#install-source");
   const source = input.value.trim();
-  if (!source) return input.focus();
+  if (!source) {
+    shake($("#install-form"));
+    return input.focus();
+  }
 
   await withBusy($("#install-btn"), async () => {
     const data = await api("/api/modules/install", { method: "POST", body: { source } });
     input.value = "";
-    toast(data.installed.length ? `Installed ${data.installed.join(", ")}` : "Module installed");
+    toast(
+      data.installed.length
+        ? t("modules.installed_toast", { names: data.installed.join(", ") })
+        : t("modules.installed_one")
+    );
     await loadModules();
   });
 }
 
-function renderModule(m) {
+function skeletonGroup(rows = 3) {
+  const group = el("div", { class: "group" });
+  for (let i = 0; i < rows; i++) {
+    group.append(
+      el("div", { class: "row" }, el("span", { class: "skeleton", text: "Loading setting" }), el("span", { class: "skeleton", text: "value" }))
+    );
+  }
+  return group;
+}
+
+async function fetchModuleData(m) {
+  const [page, config] = await Promise.all([
+    m.page ? api(`/api/modules/${enc(m.class)}/page`) : null,
+    m.config ? api(`/api/modules/${enc(m.class)}/config`) : null,
+  ]);
+  return { page: page && page.sections, config: config && config.options };
+}
+
+function openModule(m) {
+  const token = ++navToken;
+  state.current = m;
+  state.moduleData = null;
+  haptic.impact("light");
+  renderModuleHead(m);
+  // Shown only if the data is late: the view slides in without waiting more
+  $("#md-page").replaceChildren(...(m.page ? [skeletonGroup()] : []));
+  $("#md-config").replaceChildren(...(m.config ? [skeletonGroup(2)] : []));
+  if (tg) tg.BackButton.show();
+
+  navigate(
+    token,
+    "module",
+    "push",
+    fetchModuleData(m),
+    (data) => {
+      if (state.current !== m) return;
+      state.moduleData = data;
+      renderModuleData(m, data);
+    },
+    { fadeTargets: ["#md-page", "#md-config"] }
+  );
+}
+
+// From a link on a module page (e.g. GeekConfig lists modules with settings)
+async function openModuleByClass(className) {
+  if (!state.modules.length) applyModules(await fetchModules());
+  const target = state.modules.find((m) => m.class === className);
+  if (target) openModule(target);
+}
+
+function renderModuleHead(m) {
   $("#md-name").textContent = m.name;
+  const icon = $("#md-icon");
+  icon.hidden = !m.icon;
+  icon.textContent = m.icon || "";
   $("#md-doc").textContent = m.doc;
+  $("#md-config-title").hidden = !m.config;
 
   const commands = $("#md-commands");
   commands.replaceChildren();
@@ -279,130 +769,451 @@ function renderModule(m) {
       )
     );
   }
-  if (!m.commands.length) commands.append(el("p", { class: "empty", text: "This module has no commands." }));
-
-  const config = $("#md-config");
-  config.replaceChildren();
-  $("#md-config-title").hidden = !m.config;
-  if (m.config) loadConfig(m).catch(handleError);
+  if (!m.commands.length) commands.append(el("p", { class: "empty", text: t("module.no_commands") }));
 }
 
-async function loadConfig(m) {
-  const data = await api(`/api/modules/${encodeURIComponent(m.class)}/config`);
-  if (state.current !== m) return; // user already left
+function renderModuleData(m, data) {
+  if (data.page) renderPage(m, data.page);
+  if (data.config) {
+    const group = el("div", { class: "group" });
+    for (const opt of data.config) group.append(renderOption(m, opt));
+    $("#md-config").replaceChildren(group);
+  }
+}
 
-  const group = el("div", { class: "group" });
-  for (const opt of data.options) group.append(renderOption(m, opt));
-  $("#md-config").replaceChildren(group);
+/* ---------------------------------------------------------------- module page */
+
+function renderPage(m, sections) {
+  const nodes = [];
+  for (const section of sections) {
+    if (section.title) nodes.push(el("h2", { class: "group-title", text: section.title }));
+    const group = el("div", { class: "group" });
+    for (const widget of section.items) group.append(renderWidget(m, widget));
+    nodes.push(group);
+    if (section.note) nodes.push(el("p", { class: "note", text: section.note }));
+  }
+  $("#md-page").replaceChildren(...nodes);
+}
+
+async function pageAction(m, widget, value) {
+  const data = await api(`/api/modules/${enc(m.class)}/page`, {
+    method: "POST",
+    body: { id: widget.id, value },
+  });
+  if (state.current !== m) return;
+
+  if (state.moduleData) state.moduleData.page = data.sections;
+  renderPage(m, data.sections);
+  const fresh = $$("#md-page [data-wid]").find((n) => n.dataset.wid === widget.id);
+  flash(fresh);
+  if (data.message) toast(data.message);
+  else haptic.notify("success");
+}
+
+let widgetSeq = 0;
+
+function labelBlock(text, doc, forId) {
+  return el(
+    "span",
+    { class: "label" },
+    forId ? el("label", { for: forId, text }) : el("span", { text }),
+    doc ? el("span", { class: "doc", text: doc }) : null
+  );
+}
+
+function renderWidget(m, w) {
+  const id = `w-${++widgetSeq}`;
+
+  if (w.type === "text") {
+    return el("p", { class: "page-text" + (w.hint ? " hint" : "") + (w.mono ? " mono" : ""), text: w.text });
+  }
+
+  if (w.type === "row" && w.module) {
+    // Link to another module of the panel
+    return el(
+      "button",
+      { class: "row module-row", type: "button", onclick: () => openModuleByClass(w.module).catch(handleError) },
+      el("span", { class: "title", text: w.label }),
+      el("span", { class: "meta" }, w.value || null, chevron())
+    );
+  }
+
+  if (w.type === "row") {
+    return el(
+      "div",
+      { class: "row" },
+      el("span", { text: w.label }),
+      w.url ? el("a", { href: w.url, target: "_blank", rel: "noopener", text: w.value || w.url }) : el("span", { text: w.value })
+    );
+  }
+
+  if (w.type === "item") {
+    const row = el(
+      "div",
+      { class: "row item-row", "data-wid": w.id },
+      el("span", { class: "label" }, el("span", { text: w.title }), w.subtitle ? el("span", { class: "doc", text: w.subtitle }) : null)
+    );
+    if (w.action) {
+      const action = el("button", { class: "item-action", type: "button", text: w.action });
+      action.addEventListener("click", async () => {
+        if (w.confirm && !(await confirmAction(w.confirm))) return;
+        haptic.impact("medium");
+        withBusy(action, () => pageAction(m, w, null)).catch((err) => {
+          shake(row);
+          handleError(err);
+        });
+      });
+      row.append(action);
+    }
+    return row;
+  }
+
+  if (w.type === "toggle") {
+    const input = el("input", { id, type: "checkbox", class: "switch", role: "switch" });
+    input.checked = w.value;
+    const row = el("div", { class: "row switch-row", "data-wid": w.id }, labelBlock(w.label, w.doc, id), input);
+    // The whole row toggles, like in Telegram settings
+    row.addEventListener("click", (e) => {
+      if (e.target === input || e.target.tagName === "LABEL") return; // native
+      input.click();
+    });
+    input.addEventListener("change", () => {
+      haptic.impact("light");
+      input.disabled = true;
+      pageAction(m, w, input.checked).catch((err) => {
+        input.checked = !input.checked;
+        input.disabled = false;
+        shake(row);
+        handleError(err);
+      });
+    });
+    return row;
+  }
+
+  if (w.type === "select") {
+    const select = el("select", { id });
+    for (const o of w.options) select.append(el("option", { value: o.value, text: o.label }));
+    select.value = w.value;
+    const row = el("div", { class: "row select-row", "data-wid": w.id }, labelBlock(w.label, w.doc, id), select);
+    select.addEventListener("change", () => {
+      haptic.select();
+      select.disabled = true;
+      pageAction(m, w, select.value).catch((err) => {
+        select.value = w.value;
+        select.disabled = false;
+        shake(row);
+        handleError(err);
+      });
+    });
+    return row;
+  }
+
+  if (w.type === "button") {
+    const style = w.style && w.style !== "default" ? " " + w.style : "";
+    const button = el("button", { class: "row action" + style, type: "button", "data-wid": w.id, text: w.label });
+    button.addEventListener("click", async () => {
+      if (w.confirm && !(await confirmAction(w.confirm))) return;
+      haptic.impact("medium");
+      withBusy(button, () => pageAction(m, w, null)).catch((err) => {
+        shake(button);
+        handleError(err);
+      });
+    });
+    return button;
+  }
+
+  if (w.type === "input") {
+    const multiline = w.kind === "multiline";
+    const field = multiline
+      ? el("textarea", { id, rows: "2", placeholder: w.placeholder, maxlength: w.max_length })
+      : el("input", {
+          id,
+          type: "text",
+          autocomplete: "off",
+          spellcheck: "false",
+          placeholder: w.placeholder,
+          maxlength: w.max_length,
+          inputmode: w.kind === "number" ? "decimal" : undefined,
+        });
+    field.value = w.value;
+    if (multiline) autoGrow(field);
+
+    const save = el("button", { class: "btn", type: "button", text: w.submit || t("config.save") });
+    const box = el(
+      "div",
+      { class: "option", "data-wid": w.id },
+      el("label", { for: id, text: w.label }),
+      w.doc ? el("p", { class: "doc", text: w.doc }) : null,
+      field,
+      el("div", { class: "opt-actions" }, save)
+    );
+
+    // "Save" needs a change, an action ("Add", "Run") needs any text
+    const refresh = () => (save.disabled = w.submit ? !field.value.trim() : field.value === w.value);
+    const submit = async () => {
+      if (w.confirm && !(await confirmAction(w.confirm))) return;
+      return withBusy(save, () => pageAction(m, w, field.value))
+        .catch((err) => {
+          shake(box);
+          handleError(err);
+        })
+        .finally(refresh);
+    };
+
+    save.addEventListener("click", submit);
+    field.addEventListener("input", refresh);
+    if (!multiline) field.addEventListener("keydown", (e) => e.key === "Enter" && !save.disabled && submit());
+    refresh();
+    return box;
+  }
+
+  return el("p", { class: "page-text hint", text: t("module.unsupported", { type: w.type }) });
+}
+
+/* ---------------------------------------------------------------- config */
+
+const showDefault = (opt) =>
+  opt.kind === "bool"
+    ? t(opt.default === "True" ? "config.on" : "config.off")
+    : opt.default === ""
+      ? t("config.empty")
+      : opt.default;
+
+async function saveOption(m, opt, value, node) {
+  const data = await api(`/api/modules/${enc(m.class)}/config`, {
+    method: "POST",
+    body: { key: opt.key, value, raw: Boolean(opt.raw) },
+  });
+  Object.assign(opt, data, { raw: false });
+  const fresh = renderOption(m, opt);
+  node.replaceWith(fresh);
+  flash(fresh);
+  toast(value === null ? t("config.reset_done", { key: opt.key }) : t("config.saved", { key: opt.key }));
 }
 
 function renderOption(m, opt) {
-  const id = `opt-${opt.key}`;
-  const input = el("input", { id, type: "text", autocomplete: "off", spellcheck: "false" });
-  input.value = opt.value;
-
-  const save = el("button", { class: "primary", type: "button", text: "Save" });
-  const reset = el("button", { class: "secondary", type: "button", text: "Reset to default" });
-
-  // Save is active only for a changed value, reset only for a non-default one
-  const refresh = () => {
-    save.disabled = input.value === opt.value;
-    reset.hidden = opt.value === opt.default;
+  const id = `opt-${++widgetSeq}`;
+  const kind = opt.raw ? "raw" : opt.kind;
+  let node;
+  const rerender = () => {
+    const fresh = renderOption(m, opt);
+    node.replaceWith(fresh);
+    fadeIn(fresh);
   };
 
-  const submit = (value) =>
-    withBusy(save, async () => {
-      const data = await api(`/api/modules/${encodeURIComponent(m.class)}/config`, {
-        method: "POST",
-        body: { key: opt.key, value },
+  // Typed controls guess the type, raw text accepts any Python literal
+  const modeText = kind === "raw" ? (opt.kind !== "raw" ? t("config.as_typed") : null) : t("config.as_text");
+  const modeLink = el("button", {
+    class: "text-link",
+    type: "button",
+    text: modeText,
+    hidden: !modeText,
+    onclick: () => {
+      opt.raw = kind !== "raw";
+      rerender();
+    },
+  });
+
+  if (kind === "bool") {
+    const input = el("input", { id, type: "checkbox", class: "switch", role: "switch" });
+    input.checked = opt.value === "True";
+    node = el(
+      "div",
+      { class: "row switch-row" },
+      el(
+        "span",
+        { class: "label" },
+        el("label", { for: id, text: opt.key }),
+        opt.doc ? el("span", { class: "doc", text: opt.doc }) : null,
+        el("span", { class: "doc" }, t("config.default", { value: showDefault(opt) }) + " · ", modeLink)
+      ),
+      input
+    );
+    input.addEventListener("change", () => {
+      haptic.impact("light");
+      input.disabled = true;
+      saveOption(m, opt, input.checked ? "True" : "False", node).catch((err) => {
+        input.checked = !input.checked;
+        input.disabled = false;
+        shake(node);
+        handleError(err);
       });
-      input.value = data.value;
-      opt.value = data.value;
-      toast(value === null ? `${opt.key} reset to default` : `${opt.key} saved`);
-    })
-      .catch(handleError)
-      .finally(refresh);
+    });
+    return node;
+  }
 
-  save.addEventListener("click", () => submit(input.value));
-  reset.addEventListener("click", () => submit(null));
-  input.addEventListener("input", refresh);
-  input.addEventListener("keydown", (e) => e.key === "Enter" && !save.disabled && submit(input.value));
-  refresh();
+  const numeric = kind === "int" || kind === "float";
+  let field;
+  if (numeric) {
+    field = el("input", {
+      id,
+      type: "text",
+      class: "mono",
+      autocomplete: "off",
+      spellcheck: "false",
+      inputmode: kind === "int" ? "numeric" : "decimal",
+    });
+    field.value = opt.value;
+  } else {
+    field = el("textarea", { id, rows: "1", spellcheck: "false", class: kind === "raw" ? "mono" : undefined });
+    // A string switched to raw mode is shown as a literal: "text"
+    field.value = kind === "raw" && opt.kind === "str" ? JSON.stringify(opt.value) : opt.value;
+    autoGrow(field);
+  }
+  const initial = field.value;
 
-  return el(
+  const save = el("button", { class: "btn", type: "button", text: t("config.save") });
+  const reset = el("button", { class: "btn secondary", type: "button", text: t("config.reset") });
+  node = el(
     "div",
     { class: "option" },
     el("label", { for: id, text: opt.key }),
     opt.doc ? el("p", { class: "doc", text: opt.doc }) : null,
-    input,
-    el("p", { class: "default", text: `Default: ${opt.default === "" ? "empty" : opt.default}` }),
+    field,
+    // The mode link sits in the hint line, like in switch rows: in the
+    // actions row it pushed Reset to a new line on narrow screens
+    el(
+      "p",
+      { class: "default" },
+      t("config.default", { value: showDefault(opt) }) + (kind === "raw" ? " · " + t("config.literal") : ""),
+      modeText ? " · " : null,
+      modeLink
+    ),
     el("div", { class: "opt-actions" }, save, reset)
   );
+
+  // Save is active only for a changed value, reset only for a non-default one
+  const refresh = () => {
+    save.disabled = field.value === initial && !opt.raw;
+    reset.hidden = opt.value === opt.default;
+  };
+  const submit = (value) =>
+    withBusy(value === null ? reset : save, () => saveOption(m, opt, value, node))
+      .catch((err) => {
+        shake(node);
+        handleError(err);
+      })
+      .finally(refresh);
+
+  save.addEventListener("click", () => submit(field.value));
+  reset.addEventListener("click", () => submit(null));
+  field.addEventListener("input", refresh);
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (numeric || !e.shiftKey) && !save.disabled) {
+      e.preventDefault();
+      submit(field.value);
+    }
+  });
+  refresh();
+  return node;
 }
 
 async function unloadModule() {
   const m = state.current;
-  if (!m || !(await confirmAction(`Unload ${m.name}? It won't be loaded after restart.`))) return;
+  if (!m || !(await confirmAction(t("module.unload_confirm", { name: m.name })))) return;
 
   await api("/api/modules/unload", { method: "POST", body: { name: m.class } });
-  toast(`${m.name} unloaded`);
+  toast(t("module.unloaded", { name: m.name }));
+  state.modules = state.modules.filter((x) => x !== m);
   selectTab("modules");
 }
 
 /* ---------------------------------------------------------------- logs */
 
-async function loadLogs() {
-  const data = await api(`/api/logs?level=${state.logLevel}&limit=500`);
+const fetchLogs = () => api(`/api/logs?level=${state.logLevel}&limit=500`);
+
+function scrollLogsDown(smooth) {
+  window.scrollTo({ top: document.body.scrollHeight, behavior: smooth && !reducedMotion ? "smooth" : "auto" });
+}
+
+// `initial`: just opened or level changed, nothing to highlight.
+// Returns how many lines are new since the previous refresh
+function renderLogs(data, { initial = false, keepNew = false } = {}) {
+  state.logLines = data;
   const box = $("#logs");
-  box.replaceChildren();
 
   if (!data.lines.length) {
-    box.append(el("p", { class: "empty", text: "No log entries at this level." }));
-    return;
+    box.replaceChildren(el("p", { class: "empty", text: t("logs.empty") }));
+    return 0;
   }
 
-  for (const line of data.lines) {
+  const seen = initial || keepNew ? Infinity : state.lastLogTime;
+  let fresh = 0;
+  const lines = data.lines.map((line) => {
     const time = new Date(line.time * 1000).toLocaleTimeString([], { hour12: false });
-    box.append(el("p", { class: `log-line ${line.level}` }, el("time", { text: time }), line.text));
-  }
-  window.scrollTo(0, document.body.scrollHeight);
+    const node = el("p", { class: `log-line ${line.level}` }, el("time", { text: time }), line.text);
+    if (seen && line.time > seen) {
+      node.classList.add("new");
+      node.style.setProperty("--i", fresh++);
+    }
+    return node;
+  });
+  box.replaceChildren(...lines);
+  state.lastLogTime = Math.max(state.lastLogTime, data.lines[data.lines.length - 1].time);
+  return fresh;
+}
+
+async function refreshLogs() {
+  replay($("#logs-refresh"), "spin");
+  const fresh = renderLogs(await fetchLogs());
+  scrollLogsDown(true);
+  if (!fresh) toast(t("logs.no_new"));
+}
+
+async function changeLevel(button) {
+  if (state.logLevel === button.dataset.level) return;
+  haptic.select();
+  state.logLevel = button.dataset.level;
+  $$(".levels button").forEach((x) => x.setAttribute("aria-checked", String(x === button)));
+  placePill($(".levels"), button);
+  renderLogs(await fetchLogs(), { initial: true });
+  fadeIn($("#logs"));
+  scrollLogsDown(false);
 }
 
 /* ---------------------------------------------------------------- init */
 
 function init() {
+  applyLanguage(detectLanguage());
+
   if (tg) {
     tg.ready();
     tg.expand();
+    // Header and background follow the panel instead of a plain white bar
+    tgCall("setHeaderColor", "secondary_bg_color");
+    tgCall("setBackgroundColor", "secondary_bg_color");
+    tgCall("setBottomBarColor", "secondary_bg_color");
+    // Scrolling the logs up must not close the app
+    tgCall("disableVerticalSwipes");
     tg.BackButton.onClick(() => selectTab("modules"));
   }
 
   if (!tg || !tg.initData) return showBlocked();
 
-  document.querySelectorAll(".tabs button").forEach((b) => {
-    b.addEventListener("click", () => selectTab(b.dataset.tab));
-  });
+  $$(".tabs button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
 
   $("#btn-check").addEventListener("click", (e) => withBusy(e.currentTarget, checkUpdates).catch(handleError));
   $("#btn-update").addEventListener("click", () => runRestart("update").catch(handleError));
   $("#btn-restart").addEventListener("click", () => runRestart("restart").catch(handleError));
   $("#install-form").addEventListener("submit", (e) => installModule(e).catch(handleError));
-  $("#module-search").addEventListener("input", renderModules);
+  $("#module-search").addEventListener("input", () => renderModules());
   $("#md-unload").addEventListener("click", () => unloadModule().catch(handleError));
-  $("#logs-refresh").addEventListener("click", () => loadLogs().catch(handleError));
+  $("#logs-refresh").addEventListener("click", () => refreshLogs().catch(handleError));
+  $("#language").addEventListener("change", (e) => setLanguage(e.target.value).catch(handleError));
+  $$(".levels button").forEach((b) => b.addEventListener("click", () => changeLevel(b).catch(handleError)));
 
-  document.querySelectorAll(".levels button").forEach((b) => {
-    b.addEventListener("click", () => {
-      state.logLevel = b.dataset.level;
-      document.querySelectorAll(".levels button").forEach((x) => {
-        x.setAttribute("aria-checked", String(x === b));
-      });
-      loadLogs().catch(handleError);
-    });
-  });
+  // Buttons change size not only with the window: e.g. when the page gets
+  // a scrollbar after the logs are loaded, so pills follow their containers
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(() => placeAllPills(true));
+    observer.observe($(".tabs"));
+    observer.observe($(".levels"));
+  } else {
+    window.addEventListener("resize", () => placeAllPills(true));
+  }
 
   setInterval(tickUptime, 1000);
-  selectTab("status");
+  selectTab("status", true);
 }
 
 init();

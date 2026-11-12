@@ -8,10 +8,12 @@
 # meta pic: https://img.icons8.com/stickers/100/000000/enter-pin.png
 # scope: inline
 
+import functools
 from types import FunctionType
 from typing import List, Union
 from telethon.tl.types import Message, User, PeerUser
 from .. import loader, utils, main, security
+from ..miniapp import ui
 from telethon.utils import get_display_name
 
 import logging
@@ -88,7 +90,151 @@ class GeekSecurityMod(loader.Module):
         "confirm": "👑 Confirm",
         "self": "🚫 <b>You can't promote/demote yourself!</b>",
         "restart": "<i>🔄 Restart may be required to commit changes</i>",
+        "p_you": "you, always an owner",
+        "p_owner_note": "Full access, including code execution. Like .owneradd",
+        "p_sudo_note": "Most commands, but not the owner-only ones. Like .sudoadd",
+        "p_support_note": "Only commands allowed for support. Like .supportadd",
+        "p_user": "Add user",
+        "p_user_ph": "id or @username",
+        "p_add": "Add",
+        "p_remove": "Remove",
+        "p_add_confirm": "Add this user to the group {}? It gives access to your userbot",
+        "p_remove_confirm": "Remove this user from the group?",
+        "p_added": "{} added to the group {}",
+        "p_self": "You can't add or remove yourself",
+        "p_global": "Allowed globally",
+        "p_global_note": "Bounding mask, like .security: a group turned off here can't run any command",
+        "p_owner_mask": "Owner can't be turned off: you would lose access to all commands",
+        "p_user_not_found": "Can't find {}",
+        "p_not_user": "{} is not a user",
+        "p_user_empty": "Enter a user id or @username",
     }
+
+    strings_ru = {
+        "owner": "🤴 Владелец",
+        "sudo": "🤵 Sudo",
+        "support": "💁‍♂️ Поддержка",
+        "group_owner": "🧛‍♂️ Владелец группы",
+        "group_admin_add_admins": "👨‍💻 Админ (добавляет участников)",
+        "group_admin_change_info": "👨‍💻 Админ (меняет инфо)",
+        "group_admin_ban_users": "👨‍💻 Админ (баны)",
+        "group_admin_delete_messages": "👨‍💻 Админ (удаление)",
+        "group_admin_pin_messages": "👨‍💻 Админ (закрепы)",
+        "group_admin_invite_users": "👨‍💻 Админ (приглашения)",
+        "group_admin": "👨‍💻 Админ (любой)",
+        "group_member": "👥 Участник группы",
+        "pm": "🤙 В личке",
+        "p_you": "вы, всегда владелец",
+        "p_owner_note": "Полный доступ, включая выполнение кода. Как .owneradd",
+        "p_sudo_note": "Большинство команд, кроме доступных только владельцу. Как .sudoadd",
+        "p_support_note": "Только команды для поддержки. Как .supportadd",
+        "p_user": "Добавить пользователя",
+        "p_user_ph": "ID или @username",
+        "p_add": "Добавить",
+        "p_remove": "Убрать",
+        "p_add_confirm": "Добавить пользователя в группу {}? Это даёт доступ к вашему юзерботу",
+        "p_remove_confirm": "Убрать пользователя из группы?",
+        "p_added": "{} добавлен в группу {}",
+        "p_self": "Нельзя добавить или убрать себя",
+        "p_global": "Разрешено глобально",
+        "p_global_note": "Общая маска, как в .security: выключенная здесь группа не может выполнять никакие команды",
+        "p_owner_mask": "Владельца выключить нельзя: вы потеряете доступ ко всем командам",
+        "p_user_not_found": "Не удалось найти {}",
+        "p_not_user": "{} — не пользователь",
+        "p_user_empty": "Введите ID пользователя или @username",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "🔐"
+
+    async def miniapp_page(self) -> list:
+        """Security groups and the global bounding mask"""
+        s = self.strings
+        me = (await self._client.get_me(True)).user_id
+        sections = []
+
+        for group in ("owner", "sudo", "support"):
+            items = []
+            if group == "owner":
+                items.append(ui.item("owner:me", await ui.name_of(self._client, me), s("p_you")))
+
+            for user in sorted(set(self._db.get(security.__name__, group, [])) - {me}, key=str):
+                items.append(
+                    ui.item(
+                        f"{group}:{user}",
+                        await ui.name_of(self._client, user),
+                        str(user),
+                        s("p_remove"),
+                        functools.partial(self._p_remove, group, user),
+                        confirm=s("p_remove_confirm"),
+                    )
+                )
+
+            sections.append(
+                ui.section(
+                    *items,
+                    ui.input(
+                        f"{group}_add",
+                        s("p_user"),
+                        "",
+                        functools.partial(self._p_add, group),
+                        placeholder=s("p_user_ph"),
+                        submit=s("p_add"),
+                        confirm=s("p_add_confirm").format(group),
+                    ),
+                    title=s(group),
+                    note=s(f"p_{group}_note"),
+                )
+            )
+
+        mask = self._db.get(security.__name__, "bounding_mask", DEFAULT_PERMISSIONS)
+        sections.append(
+            ui.section(
+                *[
+                    ui.toggle(f"mask:{group}", s(group), allowed, functools.partial(self._p_mask, group))
+                    for group, allowed in self._perms_map(mask).items()
+                ],
+                title=s("p_global"),
+                note=s("p_global_note"),
+            )
+        )
+        return sections
+
+    def _p_reload(self) -> None:
+        # Rights are cached by the dispatcher: apply the change at once
+        dispatcher = getattr(self._client, "dispatcher", None)
+        if dispatcher is not None:
+            dispatcher.security._reload_rights()  # skipcq: PYL-W0212
+
+    async def _p_add(self, group: str, value: str) -> str:
+        user = await ui.resolve_user(
+            self._client,
+            value,
+            empty=self.strings("p_user_empty"),
+            not_found=self.strings("p_user_not_found"),
+            not_user=self.strings("p_not_user"),
+        )
+        if user.id == (await self._client.get_me(True)).user_id:
+            raise ui.UIError(self.strings("p_self"))
+
+        self._db.set(
+            security.__name__, group, list(set(self._db.get(security.__name__, group, [])) | {user.id})
+        )
+        self._p_reload()
+        return self.strings("p_added").format(get_display_name(user), group)
+
+    def _p_remove(self, group: str, user: int) -> None:
+        self._db.set(security.__name__, group, list(set(self._db.get(security.__name__, group, [])) - {user}))
+        self._p_reload()
+
+    def _p_mask(self, group: str, allowed: bool) -> None:
+        if group == "owner" and not allowed:
+            raise ui.UIError(self.strings("p_owner_mask"))
+
+        mask = self._db.get(security.__name__, "bounding_mask", DEFAULT_PERMISSIONS)
+        bit = security.BITMAP[group.upper()]
+        self._db.set(security.__name__, "bounding_mask", mask | bit if allowed else mask & ~bit)
 
     def get(self, *args) -> dict:
         return self._db.get(self.strings["name"], *args)

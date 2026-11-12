@@ -78,4 +78,4 @@ For the panel, put a [cloudflared](https://github.com/cloudflare/cloudflared/rel
 
 ## Documentation
 
-Developer documentation is in the [`docs`](docs) folder: [modules](docs/mods.md) and [inline](docs/inline.md).
+Developer documentation is in the [`docs`](docs) folder: [modules](docs/mods.md), [inline](docs/inline.md) and [control panel (mini app) and module menus](docs/miniapp.md).

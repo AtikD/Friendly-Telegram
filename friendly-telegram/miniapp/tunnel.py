@@ -114,8 +114,13 @@ class CloudflareTunnel:
             if asyncio.get_running_loop().time() - started > 60:
                 delay = 5
 
-            logger.warning(f"cloudflared exited, restarting in {delay}s...")
+            # Warn only when really restarting: on `systemctl stop` systemd
+            # terminates cloudflared together with the userbot, and the
+            # process is gone before this pause ends
+            code = self._proc.returncode if self._proc is not None else None
+            logger.debug(f"cloudflared exited with code {code}, restarting in {delay}s")
             await asyncio.sleep(delay)
+            logger.warning(f"cloudflared exited (code {code}), restarted it after {delay}s")
             delay = min(delay * 2, 300)
 
     async def _run_once(self):

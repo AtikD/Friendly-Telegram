@@ -11,7 +11,10 @@
 # scope: geektg_only
 # meta developer: @hikariatama
 
+import functools
+
 from .. import loader, utils, main
+from ..miniapp import ui
 from telethon.tl.types import Message
 from aiogram.types import CallbackQuery
 import logging
@@ -38,6 +41,53 @@ class GeekSettingsMod(loader.Module):
         "inline_settings": "⚙️ <b>Here you can configure your GeekTG settings</b>",
         "confirm_update": "🪂 <b>Please, confirm that you want to update. Your userbot will be restarted</b>",
         "confirm_restart": "🔄 <b>Please, confirm that you want to restart</b>",
+        "p_general": "General",
+        "p_prefix": "Command prefix",
+        "p_nonick_doc": "Run commands of sudo users from your own account",
+        "p_grep_doc": "Filter command output with | grep",
+        "p_inlinelogs_doc": "Send logs with inline buttons",
+        "p_watchers": "Watchers",
+        "p_watchers_note": "Watchers read incoming messages. Turning one on clears its chat and direction limits set with .watcher",
+        "p_only": "Only: {}",
+        "p_nonick_warn": "NoNick is on with the default prefix: you may get muted in chats, change the prefix",
+        "p_nonick_cmds": "Commands without NoNick",
+        "p_nonick_cmds_note": "These commands always run from the sender, like .nonickcmd",
+        "p_nonick_users": "Users without NoNick",
+        "p_nonick_users_note": "Commands of these users always run from them, like .nonickuser",
+        "p_command": "Command",
+        "p_user": "User",
+        "p_user_ph": "id or @username",
+        "p_no_cmd": "Command {} not found",
+        "p_add": "Add",
+        "p_remove": "Remove",
+        "p_user_not_found": "Can't find {}",
+        "p_not_user": "{} is not a user",
+        "p_user_empty": "Enter a user id or @username",
+    }
+
+    strings_ru = {
+        "p_general": "Основное",
+        "p_prefix": "Префикс команд",
+        "p_nonick_doc": "Выполнять команды sudo-пользователей от вашего аккаунта",
+        "p_grep_doc": "Фильтр вывода команд через | grep",
+        "p_inlinelogs_doc": "Отправлять логи с инлайн-кнопками",
+        "p_watchers": "Вотчеры",
+        "p_watchers_note": "Вотчеры читают входящие сообщения. Включение снимает ограничения по чатам и направлению, заданные через .watcher",
+        "p_only": "Только: {}",
+        "p_nonick_warn": "NoNick включён со стандартным префиксом: в чатах могут замутить, смените префикс",
+        "p_nonick_cmds": "Команды без NoNick",
+        "p_nonick_cmds_note": "Эти команды всегда выполняются от отправителя, как в .nonickcmd",
+        "p_nonick_users": "Пользователи без NoNick",
+        "p_nonick_users_note": "Команды этих пользователей всегда выполняются от них, как в .nonickuser",
+        "p_command": "Команда",
+        "p_user": "Пользователь",
+        "p_user_ph": "ID или @username",
+        "p_no_cmd": "Команда {} не найдена",
+        "p_add": "Добавить",
+        "p_remove": "Убрать",
+        "p_user_not_found": "Не удалось найти {}",
+        "p_not_user": "{} — не пользователь",
+        "p_user_empty": "Введите ID пользователя или @username",
     }
 
     def get_watchers(self) -> tuple:
@@ -356,6 +406,122 @@ class GeekSettingsMod(loader.Module):
             ],
             [{"text": "😌 Close menu", "callback": self.inline__close}],
         ]
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "⚙️"
+
+    async def miniapp_page(self) -> list:
+        """Settings of `.settings`, `.watcher` and `.nonick*` in the panel
+        (the prefix is on the page of Settings, like .setprefix)"""
+        get = functools.partial(self._db.get, main.__name__)
+        prefix = get("command_prefix", False) or "."
+        remove = self.strings("p_remove")
+        watchers, disabled = self.get_watchers()
+
+        def flag(key, label, doc):
+            return ui.toggle(
+                key, label, get(key, True), functools.partial(self._miniapp_flag, key), doc=doc
+            )
+
+        watcher_toggles = []
+        for name in sorted(set(watchers), key=str.lower):
+            rules = disabled.get(name, [])
+            partial_rules = [r for r in rules if r != "*"]
+            watcher_toggles.append(
+                ui.toggle(
+                    f"watcher:{name}",
+                    name,
+                    "*" not in rules,
+                    functools.partial(self._miniapp_watcher, name),
+                    doc=self.strings("p_only").format(", ".join(partial_rules)) if partial_rules else None,
+                )
+            )
+
+        nonick_cmds = sorted(set(get("nonickcmds", [])))
+        nonick_users = sorted(set(get("nonickusers", [])), key=str)
+
+        return [
+            ui.section(
+                flag("no_nickname", "NoNick", self.strings("p_nonick_doc")),
+                flag("grep", "Grep", self.strings("p_grep_doc")),
+                flag("inlinelogs", "InlineLogs", self.strings("p_inlinelogs_doc")),
+                ui.row(self.strings("p_prefix"), prefix, module="CoreMod"),
+                title=self.strings("p_general"),
+            ),
+            ui.section(
+                *watcher_toggles,
+                title=self.strings("p_watchers"),
+                note=self.strings("p_watchers_note"),
+            )
+            if watcher_toggles
+            else None,
+            ui.section(
+                *[
+                    ui.item(f"nncmd:{cmd}", prefix + cmd, action=remove,
+                            on_action=functools.partial(self._miniapp_nonick, "nonickcmds", cmd, False))
+                    for cmd in nonick_cmds
+                ],
+                ui.input("nncmd_add", self.strings("p_command"), "", self._miniapp_nonick_command,
+                         placeholder="help", submit=self.strings("p_add")),
+                title=self.strings("p_nonick_cmds"),
+                note=self.strings("p_nonick_cmds_note"),
+            ),
+            ui.section(
+                *[
+                    ui.item(f"nnuser:{user}", await ui.name_of(self._client, user), str(user), remove,
+                            functools.partial(self._miniapp_nonick, "nonickusers", user, False))
+                    for user in nonick_users
+                ],
+                ui.input("nnuser_add", self.strings("p_user"), "", self._miniapp_nonick_user,
+                         placeholder=self.strings("p_user_ph"), submit=self.strings("p_add")),
+                title=self.strings("p_nonick_users"),
+                note=self.strings("p_nonick_users_note"),
+            ),
+        ]
+
+    def _miniapp_nonick(self, key: str, value, add: bool) -> None:
+        current = set(self._db.get(main.__name__, key, []))
+        if add:
+            current.add(value)
+        else:
+            current.discard(value)
+        self._db.set(main.__name__, key, list(current))
+
+    # Not "..._cmd": every method ending in "cmd" becomes a userbot command
+    def _miniapp_nonick_command(self, value: str) -> None:
+        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
+        cmd = value.strip()
+        cmd = cmd[len(prefix):] if cmd.startswith(prefix) else cmd
+        if cmd not in self.allmodules.commands:
+            raise ui.UIError(self.strings("p_no_cmd").format(cmd))
+        self._miniapp_nonick("nonickcmds", cmd, True)
+
+    async def _miniapp_nonick_user(self, value: str) -> None:
+        user = await ui.resolve_user(
+            self._client,
+            value,
+            empty=self.strings("p_user_empty"),
+            not_found=self.strings("p_user_not_found"),
+            not_user=self.strings("p_not_user"),
+        )
+        self._miniapp_nonick("nonickusers", user.id, True)
+
+    def _miniapp_flag(self, key: str, value: bool) -> str:
+        self._db.set(main.__name__, key, value)
+        if key == "no_nickname" and value and (self._db.get(main.__name__, "command_prefix", False) or ".") == ".":
+            return self.strings("p_nonick_warn")
+
+        return None
+
+    def _miniapp_watcher(self, name: str, value: bool) -> None:
+        _, disabled = self.get_watchers()
+        if value:
+            disabled.pop(name, None)
+        else:
+            disabled[name] = ["*"]
+
+        self._db.set(main.__name__, "disabled_watchers", disabled)
 
     @loader.owner
     async def settingscmd(self, message: Message) -> None:

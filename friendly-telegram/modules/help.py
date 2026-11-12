@@ -8,8 +8,10 @@
 
 # meta pic: https://img.icons8.com/fluency/48/000000/chatbot.png
 
+import functools
 import inspect
 from .. import loader, utils, main, security
+from ..miniapp import ui
 from telethon.tl.functions.channels import JoinChannelRequest
 import logging
 
@@ -40,7 +42,46 @@ class HelpMod(loader.Module):
         "undoc_ihandler": "🦥 No docs",
         "joined": "👩‍💼 <b>Joined the</b> <a href='https://t.me/GeekTGChat'>support chat</a>",
         "join": "👩‍💼 <b>Join the</b> <a href='https://t.me/GeekTGChat'>support chat</a>",
+        "p_shown": "Shown in .help",
+        "p_shown_note": "A hidden module still works, it is only left out of the list, like .helphide",
     }
+
+    strings_ru = {
+        "p_shown": "Показывать в .help",
+        "p_shown_note": "Скрытый модуль продолжает работать, его просто нет в списке, как в .helphide",
+    }
+
+    # ---------------------------------------------------------- mini app page
+
+    miniapp_icon = "📖"
+
+    def miniapp_page(self) -> list:
+        """Which modules .help lists (same list as .helphide)"""
+        hidden = set(self.get("hide", []))
+        names = sorted(
+            {
+                str(m.strings["name"])
+                for m in self.allmodules.modules
+                if hasattr(m, "strings") and "name" in m.strings
+            },
+            key=str.lower,
+        )
+        return [
+            ui.section(
+                *[
+                    ui.toggle(f"show:{name}", name, name not in hidden, functools.partial(self._p_show, name))
+                    for name in names
+                ],
+                title=self.strings("p_shown"),
+                note=self.strings("p_shown_note"),
+            )
+        ]
+
+    def _p_show(self, name: str, shown: bool) -> None:
+        hidden = [m for m in self.get("hide", []) if m != name]
+        if not shown:
+            hidden.append(name)
+        self.set("hide", hidden)
 
     def __init__(self):
         self.config = loader.ModuleConfig(
