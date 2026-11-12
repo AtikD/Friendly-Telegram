@@ -21,7 +21,6 @@ import functools
 import importlib
 import inspect
 import logging
-import os
 import re
 import shutil
 import sys
@@ -35,6 +34,7 @@ from telethon.tl.types import Message
 import requests
 
 from .. import loader, utils, main
+from ..inline import handler_doc
 from ..miniapp import ui
 
 logger = logging.getLogger(__name__)
@@ -44,11 +44,59 @@ VALID_PIP_PACKAGES = re.compile(
     r"^\s*# requires:(?: ?)((?:{url} )*(?:{url}))\s*$".format(url=VALID_URL),
     re.MULTILINE,
 )
-USER_INSTALL = "PIP_TARGET" not in os.environ and "VIRTUAL_ENV" not in os.environ
 GIT_REGEX = re.compile(
     r"^https?://github\.com((?:/[a-z0-9-]+){2})(?:/tree/([a-z0-9-]+)((?:/[a-z0-9-]+)*))?/?$",
     flags=re.IGNORECASE,
 )
+# Seconds to wait for the module repo / GitHub API, so startup can't hang
+HTTP_TIMEOUT = 30
+# One `uv pip install` at a time: modules are loaded concurrently on start
+_requirements_lock = asyncio.Lock()
+
+
+async def http_get(url: str) -> requests.Response:
+    return await utils.run_sync(requests.get, url, timeout=HTTP_TIMEOUT)
+
+
+async def gather_logged(*coros) -> list:
+    """`asyncio.gather`, where one failure doesn't stop the others and
+    doesn't propagate (e.g. from `client_ready` on start): it's logged"""
+    results = await asyncio.gather(*coros, return_exceptions=True)
+    for result in results:
+        if isinstance(result, Exception):
+            logger.error("Module loading failed", exc_info=result)
+
+    return results
+
+
+async def install_requirements(requirements: list) -> bool:
+    """Install module requirements (`# requires:`) into the environment of
+    the running interpreter. uv venvs don't contain pip, so uv is required.
+
+    Only the requirements themselves may be upgraded (`--upgrade-package`):
+    plain `--upgrade` also upgrades already installed dependencies of the
+    userbot. URL requirements can't be passed to `--upgrade-package`"""
+    uv = utils.get_uv()
+    if uv is None:
+        logger.error("uv is not installed, so module requirements can't be installed")
+        return False
+
+    upgrade = [arg for req in requirements if "://" not in req for arg in ("--upgrade-package", req)]
+
+    async with _requirements_lock:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *uv, "pip", "install", "--python", sys.executable, "-q", *upgrade, *requirements
+            )
+            rc = await proc.wait()
+        except OSError:
+            logger.exception("Can't run uv")
+            return False
+
+    if rc != 0:
+        logger.error(f"`uv pip install` failed with code {rc}")
+
+    return rc == 0
 
 
 class StringLoader(
@@ -263,14 +311,14 @@ class LoaderMod(loader.Module):
 
     async def _p_preset(self, preset: str) -> str:
         try:
-            await self.get_repo_list(preset)
-        except requests.exceptions.HTTPError:
+            found = await self._set_preset(preset)
+        except requests.exceptions.RequestException:
+            found = False
+
+        if not found:
             raise ui.UIError(self.strings("p_preset_missing").format(preset))
 
         # Same as .dlpreset, but the restart is left to the Status tab
-        self._db.set(__name__, "chosen_preset", preset)
-        self._db.set(__name__, "loaded_modules", [])
-        self._db.set(__name__, "unloaded_modules", [])
         return self.strings("p_restart")
 
     async def _p_repo_add(self, value: str) -> str:
@@ -279,23 +327,59 @@ class LoaderMod(loader.Module):
         if git_api is None:
             raise ui.UIError(self.strings("p_repo_bad"))
 
-        if not await self.load_repo(git_api):
+        if not await self._add_repo(url, git_api):
             raise ui.UIError(self.strings("p_repo_failed"))
 
-        repos = set(self._db.get(__name__, "loaded_repositories", []))
-        self._db.set(__name__, "loaded_repositories", list(repos | {url}))
         return self.strings("p_repo_loaded")
 
     def _p_repo_remove(self, url: str) -> str:
-        repos = set(self._db.get(__name__, "loaded_repositories", []))
-        self._db.set(__name__, "loaded_repositories", list(repos - {url}))
+        self._remove_repo(url)
         return self.strings("p_repo_removed")
 
     def _p_clear(self) -> str:
+        self._clear_modules()
+        return self.strings("p_restart")
+
+    # ------------------------------------- shared by commands and the page
+
+    async def _set_preset(self, preset: str) -> bool:
+        """Choose preset and reset the module lists. `False` if the repo has
+        no such preset, other network errors are raised"""
+        try:
+            await self.get_repo_list(preset)
+        except requests.exceptions.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                return False
+
+            raise
+
+        self._db.set(__name__, "chosen_preset", preset)
+        self._db.set(__name__, "loaded_modules", [])
+        self._db.set(__name__, "unloaded_modules", [])
+        return True
+
+    def _clear_modules(self) -> None:
         self._db.set(__name__, "loaded_modules", [])
         self._db.set(__name__, "unloaded_modules", [])
         self._db.set(__name__, "chosen_preset", "none")
-        return self.strings("p_restart")
+
+    async def _add_repo(self, url: str, git_api: str) -> bool:
+        """Load every module of the repo and remember it"""
+        if not await self.load_repo(git_api):
+            return False
+
+        repos = set(self._db.get(__name__, "loaded_repositories", []))
+        self._db.set(__name__, "loaded_repositories", list(repos | {url}))
+        return True
+
+    def _remove_repo(self, url: str) -> bool:
+        """Forget the repo. `False` if it wasn't loaded"""
+        repos = set(self._db.get(__name__, "loaded_repositories", []))
+        if url not in repos:
+            return False
+
+        self._db.set(__name__, "loaded_repositories", list(repos - {url}))
+        return True
 
     def __init__(self):
         super().__init__()
@@ -331,24 +415,24 @@ class LoaderMod(loader.Module):
             await utils.answer(message, self.strings("select_preset", message))
             return
 
-        try:
-            await self.get_repo_list(args[0])
-        except requests.exceptions.HTTPError as e:
-            if e.response.status_code == 404:
-                await utils.answer(message, self.strings("no_preset", message))
-                return
-
-            raise
-
-        self._db.set(__name__, "chosen_preset", args[0])
-        self._db.set(__name__, "loaded_modules", [])
-        self._db.set(__name__, "unloaded_modules", [])
+        if not await self._set_preset(args[0]):
+            await utils.answer(message, self.strings("no_preset", message))
+            return
 
         await utils.answer(message, self.strings("preset_loaded", message))
         await self.allmodules.commands["restart"](await message.reply("_"))
 
     async def _get_modules_to_load(self):
-        todo = await self.get_repo_list(self._db.get(__name__, "chosen_preset", None))
+        try:
+            todo = await self.get_repo_list(
+                self._db.get(__name__, "chosen_preset", None)
+            )
+        except Exception:
+            # Without the network the preset is unknown, but own modules
+            # still have to be tried
+            logger.exception("Can't get the preset from the module repo")
+            todo = set()
+
         todo = todo.difference(self._db.get(__name__, "unloaded_modules", []))
         todo.update(self._db.get(__name__, "loaded_modules", []))
         return todo
@@ -357,9 +441,7 @@ class LoaderMod(loader.Module):
         if preset is None or preset == "none":
             preset = "minimal"
 
-        r = await utils.run_sync(
-            requests.get, self.config["MODULES_REPO"] + "/" + preset + ".txt"
-        )
+        r = await http_get(self.config["MODULES_REPO"] + "/" + preset + ".txt")
         r.raise_for_status()
         return set(filter(lambda x: x, r.text.split("\n")))
 
@@ -380,9 +462,16 @@ class LoaderMod(loader.Module):
 
     def unload(self, name: str) -> bool:
         """Unload module by name or class name and don't load it after restart"""
+        before = list(self.allmodules.modules)
         worked = self.allmodules.unload_module(
             name.capitalize()
         ) + self.allmodules.unload_module(name)
+
+        # Buttons of its forms would call code of the unloaded module
+        removed = [mod for mod in before if mod not in self.allmodules.modules]
+        if removed:
+            self.inline.unload_forms_of(removed)
+
         without_prefix = []
 
         for mod in worked:
@@ -409,7 +498,7 @@ class LoaderMod(loader.Module):
             else:
                 url = self.config["MODULES_REPO"] + module_name + ".py"
 
-            r = await utils.run_sync(requests.get, url)
+            r = await http_get(url)
 
             if r.status_code == 404:
                 if message is not None:
@@ -477,9 +566,10 @@ class LoaderMod(loader.Module):
             ).group(1)
             ver_ = tuple(map(int, ver.split(".")))
             if main.__version__ < ver_:
-                await utils.answer(
-                    message, self.strings("version_incompatible").format(ver)
-                )
+                if isinstance(message, Message):
+                    await utils.answer(
+                        message, self.strings("version_incompatible").format(ver)
+                    )
                 return
 
         developer = re.search(r"# ?meta developer: ?(.+)", doc)
@@ -503,10 +593,14 @@ class LoaderMod(loader.Module):
                     exc_info=True,
                 )
                 # Let's try to reinstall dependencies
+                requires = VALID_PIP_PACKAGES.search(doc)
+                if requires is None:
+                    raise  # we don't know what to install
+
                 requirements = list(
                     filter(
                         lambda x: x and x[0] not in ("-", "_", "."),
-                        map(str.strip, VALID_PIP_PACKAGES.search(doc)[1].split(" ")),
+                        map(str.strip, requires[1].split(" ")),
                     )
                 )
 
@@ -528,40 +622,7 @@ class LoaderMod(loader.Module):
                         message, self.strings("requirements_installing", message)
                     )
 
-                # uv venvs don't contain pip, so prefer uv and install
-                # into environment of the running interpreter
-                uv = utils.get_uv()
-                cmd = (
-                    [
-                        *uv,
-                        "pip",
-                        "install",
-                        "--python",
-                        sys.executable,
-                        "--upgrade",
-                        "-q",
-                        *requirements,
-                    ]
-                    if uv
-                    else [
-                        sys.executable,
-                        "-m",
-                        "pip",
-                        "install",
-                        "--upgrade",
-                        "-q",
-                        "--disable-pip-version-check",
-                        "--no-warn-script-location",
-                        *(["--user"] if USER_INSTALL else []),
-                        *requirements,
-                    ]
-                )
-
-                pip = await asyncio.create_subprocess_exec(*cmd)
-
-                rc = await pip.wait()
-
-                if rc != 0:
+                if not await install_requirements(requirements):
                     if message is not None:
                         await utils.answer(
                             message, self.strings("requirements_failed", message)
@@ -578,7 +639,7 @@ class LoaderMod(loader.Module):
                 if message:
                     await utils.answer(message, f"🚫 <b>{utils.escape_html(str(e))}</b>")
                 return
-        except BaseException as e:
+        except Exception as e:
             logger.exception(f"Loading external module failed due to {e}")
 
             if message is not None:
@@ -651,19 +712,11 @@ class LoaderMod(loader.Module):
                 if hasattr(instance, "inline_handlers"):
                     for _name, fun in instance.inline_handlers.items():
                         modhelp += self.strings("ihandler", message).format(
-                            f"@{self.inline._bot_username} {_name}"
+                            f"@{self.inline.bot_username} {_name}"
                         )
 
                         if fun.__doc__:
-                            modhelp += utils.escape_html(
-                                "\n".join(
-                                    [
-                                        line.strip()
-                                        for line in inspect.getdoc(fun).splitlines()
-                                        if not line.strip().startswith("@")
-                                    ]
-                                )
-                            )
+                            modhelp += utils.escape_html(handler_doc(fun))
                         else:
                             modhelp += self.strings("undoc_ihandler", message)
 
@@ -672,15 +725,7 @@ class LoaderMod(loader.Module):
                         modhelp += self.strings("chandler", message).format(_name)
 
                         if fun.__doc__:
-                            modhelp += utils.escape_html(
-                                "\n".join(
-                                    [
-                                        line.strip()
-                                        for line in inspect.getdoc(fun).splitlines()
-                                        if not line.strip().startswith("@")
-                                    ]
-                                )
-                            )
+                            modhelp += utils.escape_html(handler_doc(fun))
                         else:
                             modhelp += self.strings("undoc_chandler", message)
 
@@ -716,17 +761,7 @@ class LoaderMod(loader.Module):
 
             await utils.answer(message, self.strings("loading", message))
 
-            if await self.load_repo(git_api):
-                self._db.set(
-                    __name__,
-                    "loaded_repositories",
-                    list(
-                        set(self._db.get(__name__, "loaded_repositories", [])).union(
-                            [repo_url]
-                        )
-                    ),
-                )
-
+            if await self._add_repo(repo_url, git_api):
                 await utils.answer(message, self.strings("repo_loaded", message))
             else:
                 await utils.answer(message, self.strings("repo_not_loaded", message))
@@ -739,41 +774,37 @@ class LoaderMod(loader.Module):
         args = utils.get_args(message)
 
         if len(args) == 1:
-            repoUrl = args[0]
-            repos = set(self._db.get(__name__, "loaded_repositories", []))
-
-            try:
-                repos.remove(repoUrl)
-            except KeyError:
+            if not self._remove_repo(args[0]):
                 return await utils.answer(
                     message, self.strings("repo_not_unloaded", message)
                 )
-
-            self._db.set(__name__, "loaded_repositories", list(repos))
 
             await utils.answer(message, self.strings("repo_unloaded", message))
         else:
             await utils.answer(message, self.strings("args_incorrect", message))
 
     async def load_repo(self, git_api):
-        req = await utils.run_sync(requests.get, git_api)
+        try:
+            req = await http_get(git_api)
 
-        if req.status_code != 200:
-            return False
+            if req.status_code != 200:
+                return False
 
-        files = req.json()
+            files = req.json()
 
-        if not isinstance(files, list):
-            return False
+            if not isinstance(files, list):
+                return False
 
-        await asyncio.gather(
-            *[
-                self.download_and_install(f["download_url"])
-                for f in filter(
-                    lambda f: f["name"].endswith(".py") and f["type"] == "file", files
-                )
+            urls = [
+                f["download_url"]
+                for f in files
+                if f["name"].endswith(".py") and f["type"] == "file"
             ]
-        )
+        except Exception:
+            logger.exception(f"Can't get the module list of {git_api}")
+            return False
+
+        await gather_logged(*[self.download_and_install(url) for url in urls])
         return True
 
     @loader.owner
@@ -794,47 +825,24 @@ class LoaderMod(loader.Module):
     @loader.owner
     async def clearmodulescmd(self, message: Message) -> None:
         """Delete all installed modules"""
-        self._db.set("friendly-telegram.modules.loader", "loaded_modules", [])
-        self._db.set("friendly-telegram.modules.loader", "unloaded_modules", [])
+        self._clear_modules()
 
         await utils.answer(message, self.strings("all_modules_deleted", message))
-
-        self._db.set(__name__, "chosen_preset", "none")
 
         await self.allmodules.commands["restart"](await message.reply("_"))
 
     async def _update_modules(self):
         todo = await self._get_modules_to_load()
 
-        await asyncio.gather(*[self.download_and_install(mod) for mod in todo])
+        await gather_logged(*[self.download_and_install(mod) for mod in todo])
 
         repos = set(self._db.get(__name__, "loaded_repositories", []))
 
-        await asyncio.gather(*[self.load_repo(get_git_api(url)) for url in repos])
+        await gather_logged(
+            *[self.load_repo(git_api) for git_api in map(get_git_api, repos) if git_api]
+        )
 
     async def client_ready(self, client, db):
         self._db = db
         self._client = client
         await self._update_modules()
-
-
-def get_module(module):
-    name = module.name
-    sysmod = sys.modules.get(module.__module__)
-    origin = sysmod.__spec__.origin
-    loader_ = sysmod.__loader__
-    cname = type(loader_).__name__
-    r = [name, None, None]
-
-    if cname == "SourceFileLoader":
-        r[1] = "path"
-        r[2] = loader_.get_filename()
-    elif cname == "StringLoader":
-        if origin == "<string>":
-            r[1] = "text"
-            r[2] = loader_.data
-        else:
-            r[1] = "link"
-            r[2] = origin
-
-    return r

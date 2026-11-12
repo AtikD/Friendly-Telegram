@@ -199,14 +199,7 @@ class UpdaterMod(loader.Module):
             repo.heads.master.checkout(True)
             return True
 
-        r = repo.remote("origin").pull()
-        new_commit = repo.head.commit
-        return any(
-            d.b_path in DEPENDENCY_FILES
-            for info in r
-            if info.old_commit
-            for d in new_commit.diff(info.old_commit)
-        )
+        return pull_changed_deps(repo)
 
     @staticmethod
     async def req_common() -> bool:
@@ -313,6 +306,21 @@ class UpdaterMod(loader.Module):
             self._db.get(__name__, "selfupdatemsg"),
             msg,
         )
+
+
+def pull_changed_deps(repo: Repo) -> bool:
+    """Pull `origin` and tell if dependency files changed.
+
+    Compares local HEAD before and after the pull: `FetchInfo.old_commit`
+    is `None` when an earlier fetch (update check) already moved the
+    remote refs, so it can't be used here"""
+    old = repo.head.commit
+    repo.remote("origin").pull()
+    new = repo.head.commit
+    return old != new and any(
+        d.a_path in DEPENDENCY_FILES or d.b_path in DEPENDENCY_FILES
+        for d in old.diff(new)
+    )
 
 
 def restart(*argv):

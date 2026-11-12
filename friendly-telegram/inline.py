@@ -27,7 +27,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
     TelegramUnauthorizedError,
 )
-from aiogram.methods import GetUpdates
+from aiogram.methods import AnswerCallbackQuery, GetUpdates
 from aiogram.types import (
     CallbackQuery,
     ChosenInlineResult,
@@ -134,6 +134,29 @@ def _normalize_markup(reply_markup: Any) -> list:
     return reply_markup
 
 
+def handler_doc(func: Any) -> str:
+    """Docstring of inline/callback handler without `@allow:` and other
+    `@` lines, which are for the security check, not for the user"""
+    return "\n".join(
+        line.strip()
+        for line in (inspect.getdoc(func) or "").splitlines()
+        if not line.strip().startswith("@")
+    )
+
+
+def _bound_to(func: Any, modules: list) -> bool:
+    """Is `func` (button callback, maybe wrapped in `functools.partial`)
+    a method of one of `modules` or a function defined in their files"""
+    while isinstance(func, functools.partial):
+        func = func.func
+
+    owner = getattr(func, "__self__", None)
+    if owner is not None:
+        return any(owner is mod for mod in modules)
+
+    return getattr(func, "__module__", None) in {mod.__module__ for mod in modules}
+
+
 async def _silent_answer(query: Any, *args, **kwargs) -> None:
     """Answer callback query, ignoring outdated / missing queries"""
     if not hasattr(query, "answer"):
@@ -181,7 +204,8 @@ async def edit(
             link_preview_options=LinkPreviewOptions(
                 is_disabled=disable_web_page_preview
             ),
-            reply_markup=self._generate_markup(form_uid),
+            # Buttons are passed directly: the form may be already unloaded
+            reply_markup=self._generate_markup(form_uid, reply_markup),
         )
     except TelegramRetryAfter as e:
         logger.info(f"Sleeping {e.retry_after}s on aiogram FloodWait...")
@@ -246,6 +270,8 @@ async def custom_next_handler(
         await call.answer("Error occurred", show_alert=True)
         return
 
+    await _silent_answer(call)  # Remove preloader from the button
+
 
 def _next_markup(btn_call_data: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
@@ -262,11 +288,10 @@ async def delete(self: Any = None, form: Any = None, form_uid: Any = None) -> bo
     """
     try:
         await self._client.delete_messages(form["chat"], [form["message_id"]])
-        del self._forms[form_uid]
     except Exception:
         return False
 
-    return True
+    return self._drop_form(form_uid)
 
 
 async def unload(self: Any = None, form_uid: Any = None) -> bool:
@@ -274,12 +299,7 @@ async def unload(self: Any = None, form_uid: Any = None) -> bool:
     Params `self`, `form_uid` are
     for internal use only, do not try to pass them
     """
-    try:
-        del self._forms[form_uid]
-    except Exception:
-        return False
-
-    return True
+    return self._drop_form(form_uid)
 
 
 async def answer(
@@ -320,6 +340,13 @@ class InlineManager:
         self._forms = {}
         self._galleries = {}
         self._custom_map = {}
+
+        # Button lookup without scanning every form on each update:
+        # ("callback", callback data) / ("input", switch query) -> (form uid, button)
+        self._buttons = {}
+        self._form_keys = {}  # form uid -> its keys in `_buttons`
+        # Callback query id -> was it answered, while its handlers run
+        self._answered = {}
 
         self.fsm = {}
 
@@ -384,12 +411,12 @@ class InlineManager:
             or user in ids  # Exact id, not a substring of another id
         )
 
-    def check_inline_security(self, func, user):
+    def check_inline_security(self, func, user, owners: list = None):
         """Checks if user with id `user` is allowed to run function `func`.
 
         Owners are always allowed. Others need a matching `@allow:` line in
         the docstring and no matching `@restrict:` line"""
-        if user in self._owners():
+        if user in (self._owners() if owners is None else owners):
             return True
 
         doc = getattr(func, "__doc__", None)
@@ -545,14 +572,89 @@ class InlineManager:
             now = time.time()
             for form_uid, form in self._forms.copy().items():
                 if form["ttl"] < now:
-                    del self._forms[form_uid]
+                    self._drop_form(form_uid)
 
             for gallery_uid, gallery in self._galleries.copy().items():
                 if gallery["ttl"] < now:
-                    del self._galleries[gallery_uid]
-                    self._custom_map.pop(gallery["btn_call_data"], None)
+                    self._drop_gallery(gallery_uid)
 
             await asyncio.sleep(10)
+
+    # ------------------------------------------------- forms and button index
+
+    def _index_form(self, form_uid: str) -> None:
+        """(Re)build index entries for buttons of the form"""
+        self._unindex_form(form_uid)
+        form = self._forms.get(form_uid)
+        if form is None:
+            return
+
+        keys = set()
+        for button in array_sum(form.get("buttons", [])):
+            for key in (
+                ("callback", button.get("_callback_data")),
+                ("input", button.get("_switch_query") if "input" in button else None),
+            ):
+                if key[1] is not None:
+                    self._buttons[key] = (form_uid, button)
+                    keys.add(key)
+
+        self._form_keys[form_uid] = keys
+
+    def _unindex_form(self, form_uid: str) -> None:
+        for key in self._form_keys.pop(form_uid, ()):
+            # Another form may reuse the same button dict
+            if self._buttons.get(key, (None,))[0] == form_uid:
+                del self._buttons[key]
+
+    def _find_button(self, kind: str, key: str) -> Union[tuple, None]:
+        """`(form uid, form, button)` of a live form or `None`"""
+        form_uid, button = self._buttons.get((kind, key), (None, None))
+        form = self._forms.get(form_uid)
+        return None if form is None else (form_uid, form, button)
+
+    def _drop_form(self, form_uid: str) -> bool:
+        """Forget the form, so its buttons stop working"""
+        self._unindex_form(form_uid)
+        return self._forms.pop(form_uid, None) is not None
+
+    def _drop_gallery(self, gallery_uid: str) -> bool:
+        gallery = self._galleries.pop(gallery_uid, None)
+        if gallery is None:
+            return False
+
+        self._custom_map.pop(gallery["btn_call_data"], None)
+        return True
+
+    def unload_forms_of(self, modules: list) -> int:
+        """Drop forms and galleries, whose callbacks belong to unloaded
+        `modules`. Returns the number of dropped ones"""
+        dropped = 0
+        for form_uid, form in self._forms.copy().items():
+            if any(
+                _bound_to(button.get(field), modules)
+                for button in array_sum(form.get("buttons", []))
+                for field in ("callback", "handler")
+                if field in button
+            ):
+                dropped += self._drop_form(form_uid)
+
+        for gallery_uid, gallery in self._galleries.copy().items():
+            if _bound_to(gallery["next_handler"], modules):
+                dropped += self._drop_gallery(gallery_uid)
+
+        return dropped
+
+    def _make_call(self, query: Any, form_uid: str, form: dict) -> InlineCall:
+        """Wrap callback query / chosen inline result of the form"""
+        call = InlineCall(query)
+        call.delete = functools.partial(delete, self=self, form=form, form_uid=form_uid)
+        call.unload = functools.partial(unload, self=self, form_uid=form_uid)
+        call.edit = functools.partial(
+            edit, self=self, query=query, form=form, form_uid=form_uid
+        )
+        call.form = {"id": form_uid, **form}
+        return call
 
     async def _reassert_token(self) -> None:
         is_token_asserted = await self._assert_token(revoke_token=True)
@@ -578,6 +680,13 @@ class InlineManager:
         aiogram 3 polling retries any error forever, so the conflict with
         another instance (token is used somewhere else) and token
         revocation are handled here"""
+        if (
+            isinstance(method, AnswerCallbackQuery)
+            and method.callback_query_id in self._answered
+        ):
+            # The query handler answers only queries, nobody has answered
+            self._answered[method.callback_query_id] = True
+
         try:
             return await make_request(bot, method)
         except TelegramConflictError:
@@ -588,6 +697,7 @@ class InlineManager:
         except TelegramUnauthorizedError:
             if isinstance(method, GetUpdates) and not self._revoking:
                 self._revoking = True
+                self.init_complete = False  # Forms can't be sent anymore
                 logger.critical("Got Unauthorized")
                 asyncio.ensure_future(self._stop())
             raise
@@ -718,9 +828,14 @@ class InlineManager:
     ) -> InlineKeyboardMarkup:
         """Generate markup for form
 
-        `form_uid` is either uid of existing form, or list of button rows"""
+        `form_uid` is either uid of a form, or list of button rows. For a form
+        `buttons` are its rows, by default taken from the registered form"""
         if isinstance(form_uid, str):
-            rows = buttons or self._forms[form_uid]["buttons"]
+            if buttons is False:
+                form = self._forms.get(form_uid)
+                buttons = form["buttons"] if form else []
+
+            rows = buttons or []
         else:
             rows = form_uid or []
 
@@ -777,10 +892,15 @@ class InlineManager:
             if line:
                 keyboard.append(line)
 
+        if isinstance(form_uid, str):
+            # Buttons got their callback data / switch queries just now
+            self._index_form(form_uid)
+
         return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
     async def _inline_help(self, inline_query: InlineQuery) -> None:
         """Answer empty inline query with the list of available inline commands"""
+        owners = self._owners()
         _help = ""
         for mod in self._allmodules.modules:
             if (
@@ -794,19 +914,10 @@ class InlineManager:
                 # If user doesn't have enough permissions
                 # to run this inline command, do not show it
                 # in help
-                if not self.check_inline_security(fun, inline_query.from_user.id):
+                if not self.check_inline_security(fun, inline_query.from_user.id, owners):
                     continue
 
-                # Retrieve docs from func
-                doc = utils.escape_html(
-                    "\n".join(
-                        [
-                            line.strip()
-                            for line in (inspect.getdoc(fun) or "").splitlines()
-                            if not line.strip().startswith("@")
-                        ]
-                    )
-                )
+                doc = utils.escape_html(handler_doc(fun))
 
                 _help += f"🎹 <code>@{self.bot_username} {name}</code> - {doc}\n"
 
@@ -840,12 +951,27 @@ class InlineManager:
         """Inline query handler (forms' calls)"""
         # Retrieve query from passed object
         query = inline_query.query
+        words = query.split()
 
         # If we didn't get any query, return help
-        if not query:
+        if not words:
             return await self._inline_help(inline_query)
 
-        # First, dispatch all registered inline handlers
+        user = inline_query.from_user.id
+        owners = self._owners()
+
+        # Our own query, sent by `form` / `gallery`: its text is the uid
+        if query in self._forms:
+            return await self._answer_form(inline_query, query)
+
+        if query in self._galleries:
+            gallery = self._galleries[query]
+            if user in owners + gallery["always_allow"]:
+                await self._answer_gallery(inline_query, gallery)
+            return
+
+        # Dispatch all registered inline handlers
+        instance = GeekInlineQuery(inline_query)
         for mod in self._allmodules.modules:
             if (
                 not hasattr(mod, "inline_handlers")
@@ -854,80 +980,61 @@ class InlineManager:
             ):
                 continue
 
-            instance = GeekInlineQuery(inline_query)
-
             for query_text, query_func in mod.inline_handlers.items():
-                if query.split()[0].lower() == query_text.lower() and (
-                    self.check_inline_security(query_func, inline_query.from_user.id)
+                if words[0].lower() == query_text.lower() and (
+                    self.check_inline_security(query_func, user, owners)
                 ):
                     try:
                         await query_func(instance)
                     except Exception:
                         logger.exception("Error on running inline watcher!")
 
-        # Process forms
-        for form in self._forms.copy().values():
-            for button in array_sum(form.get("buttons", [])):
-                if (
-                    "_switch_query" in button
-                    and "input" in button
-                    and button["_switch_query"] == query.split()[0]
-                    and inline_query.from_user.id
-                    in self._owners() + form["always_allow"]
-                ):
-                    await inline_query.answer(
-                        [
-                            InlineQueryResultArticle(
-                                id=rand(20),
-                                title=button["input"],
-                                description="⚠️ Please, do not remove identifier!",
-                                input_message_content=InputTextMessageContent(
-                                    message_text="🔄 <b>Transferring value to userbot...</b>\n"
-                                    "<i>This message is gonna be deleted...</i>",
-                                    parse_mode="HTML",
-                                    link_preview_options=LinkPreviewOptions(
-                                        is_disabled=True
-                                    ),
-                                ),
-                            )
-                        ],
-                        cache_time=60,
-                    )
-                    return
-
-        # Process galleries
-        for gallery in self._galleries.copy().values():
-            if (
-                inline_query.from_user.id in self._owners() + gallery["always_allow"]
-                and query == gallery["uid"]
-            ):
-                caption = gallery["caption"]
-                caption = caption() if callable(caption) else caption
-
-                await inline_query.answer(
-                    [
-                        InlineQueryResultPhoto(
-                            id=rand(20),
-                            title="Toss a coin",
-                            photo_url=gallery["photo_url"],
-                            thumbnail_url=gallery["photo_url"],
-                            caption=caption,
-                            description=caption,
-                            reply_markup=_next_markup(gallery["btn_call_data"]),
+        # Value for an `input` button of a form
+        found = self._find_button("input", words[0])
+        if found and user in owners + found[1]["always_allow"]:
+            button = found[2]
+            await inline_query.answer(
+                [
+                    InlineQueryResultArticle(
+                        id=rand(20),
+                        title=button["input"],
+                        description="⚠️ Please, do not remove identifier!",
+                        input_message_content=InputTextMessageContent(
+                            message_text="🔄 <b>Transferring value to userbot...</b>\n"
+                            "<i>This message is gonna be deleted...</i>",
                             parse_mode="HTML",
-                        )
-                    ],
-                    cache_time=0,
+                            link_preview_options=LinkPreviewOptions(
+                                is_disabled=True
+                            ),
+                        ),
+                    )
+                ],
+                cache_time=60,
+            )
+
+    async def _answer_gallery(self, inline_query: InlineQuery, gallery: dict) -> None:
+        caption = gallery["caption"]
+        caption = caption() if callable(caption) else caption
+
+        await inline_query.answer(
+            [
+                InlineQueryResultPhoto(
+                    id=rand(20),
+                    title="Toss a coin",
+                    photo_url=gallery["photo_url"],
+                    thumbnail_url=gallery["photo_url"],
+                    caption=caption,
+                    description=caption,
+                    reply_markup=_next_markup(gallery["btn_call_data"]),
+                    parse_mode="HTML",
                 )
-                return
+            ],
+            cache_time=0,
+        )
 
-        # If we don't know, what this query is for, just ignore it
-        if query not in self._forms:
-            return
-
+    async def _answer_form(self, inline_query: InlineQuery, query: str) -> None:
+        """Answer inline query with templated form"""
         form = self._forms[query]
-
-        # Otherwise, answer it with templated form
         await inline_query.answer(
             [
                 InlineQueryResultPhoto(
@@ -956,10 +1063,10 @@ class InlineManager:
             cache_time=60,
         )
 
-    def _is_allowed(self, user_id: int, form: dict) -> bool:
+    def _is_allowed(self, user_id: int, form: dict, owners: list = None) -> bool:
         return (
             not form["force_me"]
-            or user_id in self._owners()
+            or user_id in (self._owners() if owners is None else owners)
             or user_id in form["always_allow"]
         )
 
@@ -967,7 +1074,20 @@ class InlineManager:
         self, query: CallbackQuery, reply_markup: List[List[dict]] = None
     ) -> None:
         """Callback query handler (buttons' presses)"""
-        # First, dispatch all registered callback handlers
+        self._answered[query.id] = False
+        try:
+            await self._dispatch_callback(query)
+        finally:
+            self._answered.pop(query.id, None)
+
+    async def _dispatch_callback(self, query: CallbackQuery) -> None:
+        user = query.from_user.id
+        owners = self._owners()
+
+        # First, dispatch all registered callback handlers. They get every
+        # query and filter it by themselves, so one broken handler must not
+        # break the others and the forms
+        legacy_ran = legacy_failed = False
         for mod in self._allmodules.modules:
             if (
                 not hasattr(mod, "callback_handlers")
@@ -977,102 +1097,83 @@ class InlineManager:
                 continue
 
             for query_func in mod.callback_handlers.values():
-                if self.check_inline_security(query_func, query.from_user.id):
+                if self.check_inline_security(query_func, user, owners):
+                    legacy_ran = True
                     try:
                         await query_func(query)
                     except Exception:
                         logger.exception("Error on running callback watcher!")
-                        await _silent_answer(
-                            query,
-                            "Error occured while processing request. More info in logs",
-                            show_alert=True,
-                        )
-                        return
+                        legacy_failed = True
 
-        for form_uid, form in self._forms.copy().items():
-            for button in array_sum(form.get("buttons", [])):
-                if button.get("_callback_data", None) != query.data:
-                    continue
+        found = self._find_button("callback", query.data)
+        if found:
+            form_uid, form, button = found
+            if not self._is_allowed(user, form, owners):
+                await _silent_answer(query, "You are not allowed to press this button!")
+                return
 
-                if not self._is_allowed(query.from_user.id, form):
-                    await _silent_answer(query, "You are not allowed to press this button!")
-                    return
-
-                call = InlineCall(query)
-                call.delete = functools.partial(
-                    delete, self=self, form=form, form_uid=form_uid
+            try:
+                return await button["callback"](
+                    self._make_call(query, form_uid, form),
+                    *button.get("args", []),
+                    **button.get("kwargs", {}),
                 )
-                call.unload = functools.partial(unload, self=self, form_uid=form_uid)
-                call.edit = functools.partial(
-                    edit, self=self, query=query, form=form, form_uid=form_uid
+            except Exception:
+                logger.exception("Error on running callback watcher!")
+                await _silent_answer(
+                    query,
+                    "Error occurred while processing request. More info in logs",
+                    show_alert=True,
                 )
-                call.form = {"id": form_uid, **form}
-
-                try:
-                    return await button["callback"](
-                        call,
-                        *button.get("args", []),
-                        **button.get("kwargs", {}),
-                    )
-                except Exception:
-                    logger.exception("Error on running callback watcher!")
-                    await _silent_answer(
-                        query,
-                        "Error occurred while processing request. More info in logs",
-                        show_alert=True,
-                    )
-                    return
+                return
 
         if query.data in self._custom_map:
-            if not self._is_allowed(query.from_user.id, self._custom_map[query.data]):
+            if not self._is_allowed(user, self._custom_map[query.data], owners):
                 await _silent_answer(query, "You are not allowed to press this button!")
                 return
 
             await self._custom_map[query.data]["handler"](query)
             return
 
+        # Nothing has answered the query, so the button keeps spinning
+        if self._answered.get(query.id):
+            return
+
+        if legacy_failed:
+            await _silent_answer(
+                query,
+                "Error occurred while processing request. More info in logs",
+                show_alert=True,
+            )
+        elif legacy_ran:
+            await _silent_answer(query)  # A handler may have used it silently
+        else:
+            await _silent_answer(query, "This button is outdated")
+
     async def _chosen_inline_handler(
         self, chosen_inline_query: ChosenInlineResult
     ) -> None:
-        query = chosen_inline_query.query
+        query = chosen_inline_query.query.split(maxsplit=1)
+        if not query:
+            return
 
-        for form_uid, form in self._forms.copy().items():
-            for button in array_sum(form.get("buttons", [])):
-                if (
-                    "_switch_query" in button
-                    and "input" in button
-                    and button["_switch_query"] == query.split()[0]
-                    and chosen_inline_query.from_user.id
-                    in self._owners() + form["always_allow"]
-                ):
-                    query = query.split(maxsplit=1)[1] if len(query.split()) > 1 else ""
+        found = self._find_button("input", query[0])
+        if not found:
+            return
 
-                    call = InlineCall(chosen_inline_query)
-                    call.delete = functools.partial(
-                        delete, self=self, form=form, form_uid=form_uid
-                    )
-                    call.unload = functools.partial(unload, self=self, form_uid=form_uid)
-                    call.edit = functools.partial(
-                        edit,
-                        self=self,
-                        query=chosen_inline_query,
-                        form=form,
-                        form_uid=form_uid,
-                    )
-                    call.form = {"id": form_uid, **form}
+        form_uid, form, button = found
+        if chosen_inline_query.from_user.id not in self._owners() + form["always_allow"]:
+            return
 
-                    try:
-                        return await button["handler"](
-                            call,
-                            query,
-                            *button.get("args", []),
-                            **button.get("kwargs", {}),
-                        )
-                    except Exception:
-                        logger.exception(
-                            "Exception while running chosen query watcher!"
-                        )
-                        return
+        try:
+            return await button["handler"](
+                self._make_call(chosen_inline_query, form_uid, form),
+                query[1] if len(query) > 1 else "",
+                *button.get("args", []),
+                **button.get("kwargs", {}),
+            )
+        except Exception:
+            logger.exception("Exception while running chosen query watcher!")
 
     async def _send_inline(self, uid: str, message: Union[Message, int]):
         """Call inline query `uid` of own bot and send its first result"""
@@ -1093,6 +1194,21 @@ class InlineManager:
             await (message.edit if message.out else message.respond)(msg)
         else:
             await self._client.send_message(message, msg)
+
+    @staticmethod
+    def _valid_send_args(message: Any, force_me: Any, always_allow: Any, ttl: Any) -> bool:
+        """Common checks of `form` and `gallery` arguments, logs the error"""
+        for name, valid in (
+            ("message", isinstance(message, (Message, int))),
+            ("force_me", isinstance(force_me, bool)),
+            ("always_allow", isinstance(always_allow, list)),
+            ("ttl", isinstance(ttl, int) or not ttl),
+        ):
+            if not valid:
+                logger.error(f"Invalid type for `{name}`")
+                return False
+
+        return True
 
     def _ttl(self, ttl: Union[int, bool]) -> int:
         """Returns timestamp, when the form must be unloaded"""
@@ -1150,8 +1266,7 @@ class InlineManager:
             logger.error("Invalid type for `text`")
             return False
 
-        if not isinstance(message, (Message, int)):
-            logger.error("Invalid type for `message`")
+        if not self._valid_send_args(message, force_me, always_allow, ttl):
             return False
 
         if not isinstance(reply_markup, list):
@@ -1184,18 +1299,6 @@ class InlineManager:
             )
             return False
 
-        if not isinstance(force_me, bool):
-            logger.error("Invalid type for `force_me`")
-            return False
-
-        if not isinstance(always_allow, list):
-            logger.error("Invalid type for `always_allow`")
-            return False
-
-        if not isinstance(ttl, int) and ttl:
-            logger.error("Invalid type for `ttl`")
-            return False
-
         form_uid = rand(30)
 
         self._forms[form_uid] = {
@@ -1214,7 +1317,7 @@ class InlineManager:
             m = await self._send_inline(form_uid, message)
         except Exception:
             logger.exception("Can't send inline form")
-            del self._forms[form_uid]
+            self._drop_form(form_uid)
             await self._report_inline_error(message)
             return False
 
@@ -1266,23 +1369,10 @@ class InlineManager:
             logger.error("Invalid type for `caption`")
             return False
 
-        if not isinstance(message, (Message, int)):
-            logger.error("Invalid type for `message`")
-            return False
-
-        if not isinstance(force_me, bool):
-            logger.error("Invalid type for `force_me`")
-            return False
-
-        if always_allow and not isinstance(always_allow, list):
-            logger.error("Invalid type for `always_allow`")
-            return False
-
         if not always_allow:
             always_allow = []
 
-        if not isinstance(ttl, int) and ttl:
-            logger.error("Invalid type for `ttl`")
+        if not self._valid_send_args(message, force_me, always_allow, ttl):
             return False
 
         gallery_uid = rand(30)
@@ -1328,8 +1418,7 @@ class InlineManager:
             m = await self._send_inline(gallery_uid, message)
         except Exception:
             logger.exception("Can't send inline gallery")
-            del self._galleries[gallery_uid]
-            del self._custom_map[btn_call_data]
+            self._drop_gallery(gallery_uid)
             await self._report_inline_error(message)
             return False
 
