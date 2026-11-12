@@ -11,7 +11,8 @@
   --danger: var(--tg-theme-destructive-text-color, #e53935);
   --section-title: var(--tg-theme-section-header-text-color, var(--hint));
   --separator: var(--tg-theme-section-separator-color, rgba(128, 128, 128, 0.22));
-  --warning: #e0a100;
+  /* Telegram has no warning color: old WebViews mark warnings with the hint */
+  --warning: var(--tg-theme-hint-color, #8e8e93);
 
   --radius: 12px;
   --gutter: 16px;
@@ -23,6 +24,7 @@
   --accent-text: var(--accent);
   --accent-fill: var(--accent);
   --danger-fill: var(--danger);
+  /* Outside Telegram only: app.js sets Telegram's scheme on <html> */
   color-scheme: light dark;
 }
 
@@ -48,6 +50,12 @@
       rgb(from var(--on-accent) calc(255 - r) calc(255 - g) calc(255 - b)));
     --danger-fill: color-mix(in srgb, var(--tg-theme-destructive-text-color, #e53935) 72%, black);
   }
+}
+
+/* Warning is the client's destructive color turned to amber: same lightness
+   and saturation, so it reads as well as errors in every theme */
+@supports (color: oklch(from red l c h)) and (color: color-mix(in srgb, red, blue)) {
+  :root { --warning: oklch(from var(--danger) l c calc(h + 55)); }
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -408,7 +416,8 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
   width: 27px;
   height: 27px;
   border-radius: 50%;
-  background: #fff;
+  /* The knob sits on the accent when on: same color as text on buttons */
+  background: var(--on-accent);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
   transition: transform 260ms var(--spring), width 160ms;
 }
@@ -424,7 +433,15 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
   width: auto;
   max-width: 55%;
   padding: 6px 28px 6px 10px;
-  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath fill='%238e8e93' d='M0 0h10L5 6z'/%3E%3C/svg%3E") no-repeat right 10px center;
+  /* Down arrow 10x5 from two half-filled squares: a data-URI SVG can't
+     take theme variables */
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--hint) 50%),
+    linear-gradient(135deg, var(--hint) 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
   color: var(--text);
   cursor: pointer;
 }

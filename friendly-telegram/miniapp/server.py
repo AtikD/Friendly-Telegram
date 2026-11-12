@@ -67,6 +67,42 @@ LANGUAGES = ("en", "ru")
 MAIN_DB = "friendly-telegram.main"
 # The panel kept its own language here before it was shared with the userbot
 OLD_LANGUAGE_DB = "friendly-telegram.miniapp"
+# Errors the panel shows as is: English templates (`ApiError` and
+# `ui.UIError` messages) and their translations. Texts of modules are
+# translated by the modules and aren't listed here
+ERRORS = {
+    "ru": {
+        "Init data expired, reopen the app": "Данные входа устарели, откройте панель заново",
+        "You are not an owner of this userbot": "Вы не владелец этого юзербота",
+        "Invalid init data": "Неверные данные входа",
+        "Open the panel from Telegram": "Откройте панель из Telegram",
+        "Language must be one of: {languages}": "Язык должен быть одним из: {languages}",
+        "Updater module is not loaded": "Модуль обновления не загружен",
+        "Module {name} not found": "Модуль {name} не найден",
+        "Loader module is not loaded": "Модуль загрузки не загружен",
+        "Module name or url is required": "Укажите имя или ссылку модуля",
+        "Can't install {source}, check logs": "Не удалось установить {source}, подробности в логах",
+        "Module name is required": "Укажите имя модуля",
+        "Option {key} not found": "Параметр {key} не найден",
+        "Value must be a string or null": "Значение должно быть строкой или null",
+        "Value must be True or False": "Значение должно быть True или False",
+        "Enter a whole number": "Введите целое число",
+        "Enter a number": "Введите число",
+        "This module has no page in the panel": "У этого модуля нет страницы в панели",
+        "This control is gone, the page was refreshed": "Этого элемента больше нет, страница обновлена",
+        "Can't do it": "Не получилось",
+        "Unknown log level": "Неизвестный уровень логов",
+        "Bad limit": "Неверный лимит",
+        # ui.coerce and ui.resolve_user
+        "Value must be true or false": "Значение должно быть true или false",
+        "Value must be a string": "Значение должно быть строкой",
+        "Unknown option": "Неизвестный вариант",
+        "Too long: at most {limit} characters": "Слишком длинно: не больше {limit} символов",
+        "Enter a user id or @username": "Введите ID пользователя или @username",
+        "Can't find {value}": "Не удалось найти {value}",
+        "{value} is not a user": "{value} — не пользователь",
+    },
+}
 
 
 def _lang(code):
@@ -90,6 +126,19 @@ def _panel_language(db):
             return _lang(code)
 
     return "en"  # translations are off or no language the panel has
+
+
+def _request_language(request):
+    """Language of an error text: the panel's (shared with the userbot).
+    Before the account is known (auth errors) or while the language was never
+    set, the one the panel shows, sent by app.js in `Accept-Language`"""
+    account = request.get("account")
+    language = _panel_language(account.db) if account is not None else None
+    if language is None:
+        header = request.headers.get("Accept-Language", "")
+        language = _lang(header.split(",")[0]) if header else "en"
+
+    return language if language in LANGUAGES else "en"
 
 
 @dataclass
@@ -168,10 +217,17 @@ class ApiError(Exception):
     Not `web.HTTPException(reason=...)`: a reason can't hold line breaks,
     and messages of modules or exceptions often do"""
 
-    def __init__(self, status, message):
-        super().__init__(message)
+    def __init__(self, status, message, **params):
+        super().__init__(message.format(**params) if params else message)
         self.status = status
         self.message = message
+        self.params = params
+
+    def text(self, language):
+        """The message in `language` if `ERRORS` has it, else in English.
+        Only templates with params are formatted: a module's text may hold `{}`"""
+        template = ERRORS.get(language, {}).get(self.message, self.message)
+        return template.format(**self.params) if self.params else template
 
 
 class MiniApp:
@@ -344,7 +400,7 @@ class MiniApp:
         try:
             return await handler(request)
         except ApiError as e:
-            return _json_error(e.status, e.message)
+            return _json_error(e.status, e.text(_request_language(request)))
         except web.HTTPException as e:
             if not request.path.startswith("/api/") or e.status < 400:
                 raise
@@ -396,7 +452,7 @@ class MiniApp:
         changes on every restart, so browser storage would be lost"""
         language = (await request.json()).get("language")
         if language not in LANGUAGES:
-            raise ApiError(400, f"Language must be one of: {', '.join(LANGUAGES)}")
+            raise ApiError(400, "Language must be one of: {languages}", languages=", ".join(LANGUAGES))
 
         account = request["account"]
         # The chosen language goes first, other preferences stay as fallbacks
@@ -468,7 +524,7 @@ class MiniApp:
             if name in (getattr(module, "name", None), module.__class__.__name__):
                 return module
 
-        raise ApiError(404, f"Module {name} not found")
+        raise ApiError(404, "Module {name} not found", name=name)
 
     async def modules_list(self, request):
         account = request["account"]
@@ -511,7 +567,7 @@ class MiniApp:
 
         before = {m.__class__.__name__ for m in account.modules.modules}
         if not await self._loader(account).install(source):
-            raise ApiError(400, f"Can't install {source}, check logs")
+            raise ApiError(400, "Can't install {source}, check logs", source=source)
 
         added = [
             getattr(m, "name", m.__class__.__name__)
@@ -527,7 +583,7 @@ class MiniApp:
             raise ApiError(400, "Module name is required")
 
         if not self._loader(account).unload(name):
-            raise ApiError(404, f"Module {name} not found")
+            raise ApiError(404, "Module {name} not found", name=name)
 
         return web.json_response({"ok": True})
 
@@ -568,7 +624,7 @@ class MiniApp:
         value = body.get("value")
 
         if not getattr(module, "config", None) or key not in module.config:
-            raise ApiError(404, f"Option {key} not found")
+            raise ApiError(404, "Option {key} not found", key=key)
 
         if value is not None and not isinstance(value, str):
             raise ApiError(400, "Value must be a string or null")
@@ -622,7 +678,10 @@ class MiniApp:
         try:
             message = await ui.call(widget, ui.coerce(widget, body.get("value")))
         except ui.UIError as e:
-            raise ApiError(400, str(e) or "Can't do it")
+            # Templates of `ui` get translated, ready texts of modules pass as is
+            if not e.template:
+                raise ApiError(400, "Can't do it")
+            raise ApiError(400, e.template, **e.params)
 
         sections = await ui.render(module)
         return web.json_response({"ok": True, "message": message, "sections": ui.public(sections)})

@@ -55,7 +55,18 @@ import time
 
 
 class UIError(Exception):
-    """Raised by a callback: its text is shown to the user as an error"""
+    """Raised by a callback: its text is shown to the user as an error.
+
+    Modules pass a ready (translated) text. Texts of this file are English
+    templates with `params`: the server translates them to the panel's
+    language (`server.ERRORS`)"""
+
+    def __init__(self, message="", **params):
+        if not isinstance(message, str):  # e.g. `UIError(exception)`
+            message = "" if message is None else str(message)
+        super().__init__(message.format(**params) if params else message)
+        self.template = message
+        self.params = params
 
 
 def _widget(widget_type, **fields):
@@ -207,25 +218,26 @@ async def names_of(client, entity_ids):
 async def resolve_user(
     client,
     value,
-    empty="Enter a user id or @username",
-    not_found="Can't find {}",
-    not_user="{} is not a user",
+    empty=None,
+    not_found=None,
+    not_user=None,
 ):
     """User from "@username", "username" or an id typed into a field.
-    Raises `UIError` for anything else (texts can be translated by the caller)"""
+    Raises `UIError` for anything else. Texts can be passed translated
+    (`{}` is the typed value); the default ones follow the panel's language"""
     import telethon
 
     value = str(value).strip()
     if not value:
-        raise UIError(empty)
+        raise UIError(empty) if empty else UIError("Enter a user id or @username")
 
     try:
         entity = await client.get_entity(int(value) if value.lstrip("-").isdigit() else value)
     except Exception:
-        raise UIError(not_found.format(value))
+        raise UIError(not_found.format(value)) if not_found else UIError("Can't find {value}", value=value)
 
     if not isinstance(entity, telethon.tl.types.User):
-        raise UIError(not_user.format(value))
+        raise UIError(not_user.format(value)) if not_user else UIError("{value} is not a user", value=value)
 
     _misses.pop(entity.id, None)
     _names[entity.id] = telethon.utils.get_display_name(entity) or str(entity.id)
@@ -309,7 +321,7 @@ def coerce(widget, value):
         return value
 
     if widget.get("max_length") and len(value) > widget["max_length"]:
-        raise UIError(f"Too long: at most {widget['max_length']} characters")
+        raise UIError("Too long: at most {limit} characters", limit=widget["max_length"])
 
     if widget.get("kind") == "number":
         try:

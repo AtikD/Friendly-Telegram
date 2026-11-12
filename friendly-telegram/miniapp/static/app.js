@@ -246,6 +246,14 @@ const haptic = {
   },
 };
 
+// Native parts (select popups, scrollbars, the search clear button) follow
+// color-scheme. Telegram's theme can differ from the OS one (night mode in
+// the app on a light phone), so it's taken from Telegram, not the media query
+function applyColorScheme() {
+  const scheme = tg && tg.colorScheme;
+  if (scheme === "light" || scheme === "dark") document.documentElement.style.colorScheme = scheme;
+}
+
 // Methods missing in old clients throw or log warnings: they are optional
 function tgCall(method, ...args) {
   try {
@@ -264,6 +272,8 @@ async function api(path, { method = "GET", body } = {}) {
     method,
     headers: {
       Authorization: "tma " + (tg ? tg.initData : ""),
+      // Errors before the account is known come in the language shown
+      "Accept-Language": lang,
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -1365,6 +1375,8 @@ function init() {
   applyLanguage(detectLanguage());
 
   if (tg) {
+    applyColorScheme();
+    tgCall("onEvent", "themeChanged", applyColorScheme);
     tg.ready();
     tg.expand();
     // Header and background follow the panel instead of a plain white bar
