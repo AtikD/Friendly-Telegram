@@ -1,6 +1,4 @@
 # GeekTG.inline Docs [beta]
-## Документация будет пополняться
-### Приготовлено @hikariatama с любовью и заботой :･ﾟ✧(ꈍᴗꈍ)✧･ﾟ:
 Начиная с обновления **GeekTG 3.0.0**, всем пользователям доступны возможности **inline**.
 
 Для каждого модуля по умолчанию доступен атрибут `inline`. Все операции выполняются через него.
@@ -8,12 +6,7 @@
 > С **GeekTG 3.2.0** инлайн работает на **aiogram 3**. `self.inline.bot` - это `aiogram.Bot` версии 3: его методы принимают только именованные аргументы (`bot.send_message(chat_id=..., text=...)`), а типы (`InlineKeyboardButton(text=..., ...)` и т. д.) создаются тоже только с именованными аргументами. Объект `call` в обработчиках кнопок - обертка над `aiogram.types.CallbackQuery`: все поля и методы (`call.data`, `call.from_user`, `call.answer(...)`) доступны как раньше, плюс `call.edit`, `call.delete`, `call.unload`, `call.form`.
 
 ## Скопы
-Модули, использующие **любые** возможности этого режима должны содержать скопу (комментарий):
-`# scope: inline`
-Если вы **не обрабатываете возможность** использования модуля на классическом FTG (`if hasattr(self, 'inline')`), необходимо также указать скоп (не обрабатывается юзерботом, но помогает анализаторам модулей):
-`# scope: geektg_only`
-Если в модуле требуется **определенная** версия GeekTG, для этого тоже есть скоп (обрабатывается **только** на GeekTG 3.1.15+):
-`# scope: geektg_min 3.1.15`
+Модули, использующие **любые** возможности инлайна, должны содержать комментарий `# scope: inline`. Остальные скопы (`geektg_only`, `geektg_min` и др.) описаны в разделе «Скопы и метаданные» в [mods.md](mods.md).
 
 ## Создание формы
 Для создания кнопок в сообщении, используй встроенный **менеджер форм**:
@@ -28,8 +21,10 @@ async def form(
         force_me: bool = True,
         always_allow: List[int] = None,
         ttl: Union[int, bool] = False,
+        photo: str = None,
     ) -> Union[str, bool]:
 ```
+`photo` - необязательная ссылка на картинку: тогда форма отправляется фотографией, а `text` становится подписью.
 ### Пример:
 ```python
 await self.inline.form(
@@ -102,21 +97,37 @@ await self.inline.form(
 Начиная с обновления 3.1.22 в GeekTG доступны inline-галереи. Вызвать ее очень просто:
 
 ```python
+import itertools
+import random
+
+PHOTOS = [
+    "https://example.com/photos/1.jpg",
+    "https://example.com/photos/2.jpg",
+    "https://example.com/photos/3.jpg",
+]
+
+
 def generate_caption() -> str:
     return random.choice(["Да", "Нет"])
 
-async def photo() -> str:
-    return (await utils.run_sync(requests.get, "https://api.catboys.com/img")).json()["url"]
 
-await self.inline.gallery(
-    caption=generate_caption,
-    message=message,
-    next_handler=photo,
-)
+async def gallerycmd(self, message):
+    photos = itertools.cycle(PHOTOS)
+
+    async def next_photo() -> str:
+        return next(photos)
+
+    await self.inline.gallery(
+        caption=generate_caption,
+        message=message,
+        next_handler=next_photo,
+    )
 ```
 Здесь `generate_caption` - функция, возвращающая описание фото
-`photo` - Асинхронная функция, возвращая следующую картинку (при нажатии на кнопку Next)
+`next_photo` - асинхронная функция, возвращающая ссылку на следующую картинку (первую - при создании галереи, следующие - при нажатии на кнопку Next). Если она вернет `False`, пользователь увидит «No photos left».
 > Вместо функции `generate_caption` можно передать обычную строку или лямбда-функцию
+
+Если ссылки нужно получать из сети, делайте запрос асинхронно (например, через `aiohttp`). Блокирующий `requests` в `next_handler` замораживает весь юзербот.
 
 ## Обработка нажатий (вариант 1)
 Есть несколько вариантов обработки нажатий. Если ты хочешь, чтобы кнопка жила **бесконечное** количество времени, ты можешь использовать опцию `data`.
@@ -202,7 +213,7 @@ await call.edit(
 
 call.form  # optional: Contains info about form
 ```
-> ⚠️ **Эти атрибуты недоступны в обычном обработчике.** В этом случае нужно пользоваться средствами aiogram и редактировать сообщение вручную, используя `await self.inline._bot.edit_message_text`!
+> ⚠️ **Эти атрибуты недоступны в обычном обработчике.** В этом случае нужно пользоваться средствами aiogram и редактировать сообщение вручную, используя `await self.inline.bot.edit_message_text(inline_message_id=call.inline_message_id, text=...)` (только именованные аргументы)!
 
 ## Inline команды (@bot ...)
 Для обработки инлайн команд GeekTG использует обработчики, созданные по шаблону, наподобие командам.
@@ -218,20 +229,26 @@ async def <name>_inline_handler(self, query: GeekInlineQuery) -> None:
 
 Для примера привожу кусок кода из `inline.py`, отвечающий за вывод всех доступных команд:
 ```python
+from aiogram.types import (
+    InlineQueryResultArticle,
+    InputTextMessageContent,
+    LinkPreviewOptions,
+)
+
 await query.answer(
     [
         InlineQueryResultArticle(
             id=rand(20),
             title="Show available inline commands",
-            description=f"You have {len(_help.splitlines())} available command(-s)",
+            description=f"You have {icmds} available commands",
             input_message_content=InputTextMessageContent(
-                f"<b>ℹ️ Available inline commands:</b>\n\n{_help}",
-                "HTML",
-                disable_web_page_preview=True,
+                message_text=itext,
+                parse_mode="HTML",
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
             ),
-            thumb_url="https://img.icons8.com/fluency/50/000000/info-squared.png",
-            thumb_width=128,
-            thumb_height=128,
+            thumbnail_url="https://img.icons8.com/fluency/50/000000/info-squared.png",
+            thumbnail_width=128,
+            thumbnail_height=128,
         )
     ],
     cache_time=0,

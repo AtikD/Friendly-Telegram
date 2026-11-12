@@ -274,7 +274,7 @@ if [ "$HAS_SERVICE" = "yes" ]; then
 	printf '    restart: sudo systemctl restart %s\n' "$SERVICE"
 else
 	info "Done! Start the userbot with:"
-	printf '    cd %s && %s run python -m friendly-telegram\n' "$INSTALL_DIR" "$UV"
+	printf '    cd %s && %s run --no-dev python -m friendly-telegram\n' "$INSTALL_DIR" "$UV"
 fi
 
 if [ "${KEEP_LOG:-no}" = "yes" ]; then

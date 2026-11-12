@@ -56,7 +56,7 @@ If the Telegram session stops being valid, the service stops with exit code 78 a
 
 ```bash
 sudo systemctl stop friendly-telegram
-cd ~/Friendly-Telegram && uv run python -m friendly-telegram   # log in, then Ctrl+C
+cd ~/Friendly-Telegram && uv run --no-dev python -m friendly-telegram   # log in, then Ctrl+C
 sudo systemctl start friendly-telegram
 ```
 
@@ -70,8 +70,8 @@ sudo systemctl start friendly-telegram
 
 ```bash
 git clone https://github.com/AtikD/Friendly-Telegram && cd Friendly-Telegram
-uv sync --extra speedups
-uv run python -m friendly-telegram
+uv sync --no-dev --extra speedups
+uv run --no-dev python -m friendly-telegram
 ```
 
 For the panel, put a [cloudflared](https://github.com/cloudflare/cloudflared/releases) binary into `PATH` or `~/.local/bin`.
