@@ -161,7 +161,11 @@ code { font-family: var(--mono); font-size: 0.9em; }
    through it and move the whole main by 12px when views are switched */
 /* break-word: a safety net for any block text (module docs, ids, links).
    Flex items need `anywhere` on their own, see below */
-main { padding: 0 var(--gutter); max-width: 640px; margin: 0 auto; display: flow-root; overflow-wrap: break-word; }
+/* overflow-x: clip: a view entering from the right sticks out of main for a
+   moment. On a phone that widened the layout viewport (390 -> 410px), the page
+   shrank and jumped back. clip (not hidden) keeps the sticky tab bar working
+   and doesn't make main a scroll container; focus rings fit in the gutter */
+main { padding: 0 var(--gutter); max-width: 640px; margin: 0 auto; display: flow-root; overflow-wrap: break-word; overflow-x: clip; }
 .view { display: flow-root; }
 
 /* ---------- grouped lists (Telegram settings style) ---------- */
@@ -419,7 +423,7 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
   /* The knob sits on the accent when on: same color as text on buttons */
   background: var(--on-accent);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-  transition: transform 260ms var(--spring), width 160ms;
+  /* The knob's slide is in the motion section: with reduced motion it jumps */
 }
 
 .switch:checked { background: var(--accent); box-shadow: none; }
@@ -679,11 +683,14 @@ button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12
   }
   @keyframes shimmer { to { background-position: -300% 0; } }
 
+  /* Hero texts replacing their skeletons. Status rows don't get it: they
+     already appear one after another (stagger) */
   .loaded { animation: reveal 420ms var(--ease-out); }
   @keyframes reveal { from { opacity: 0; filter: blur(4px); } }
 
-  .uptime.loaded { animation: uptime-in 700ms var(--ease-out); }
-  @keyframes uptime-in { from { opacity: 0; transform: translateY(14px); letter-spacing: 0.08em; } }
+  /* Composite-only: letter-spacing here re-laid the line out on every frame */
+  .uptime.loaded { animation: uptime-in 450ms var(--ease-out); }
+  @keyframes uptime-in { from { opacity: 0; transform: translateY(10px); } }
 
   .live-dot { animation: pulse 2s ease-out infinite; }
   @keyframes pulse { 70% { box-shadow: 0 0 0 7px rgba(49, 181, 69, 0); } 100% { box-shadow: 0 0 0 0 rgba(49, 181, 69, 0); } }
@@ -697,16 +704,20 @@ button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12
     transition: transform 140ms var(--ease-out), background-color 160ms, color 200ms, opacity 160ms;
   }
   .btn:active:not(:disabled), .icon-btn:active { transform: scale(0.95); }
-  .tabs button:active, .levels button:active { transform: scale(0.94); }
+  .tabs button:active, .levels button:active { transform: scale(0.96); }
 
-  .icon-btn.spin svg { animation: spin 700ms var(--ease-out); }
+  /* The knob slides; it grows while pressed */
+  .switch::after { transition: transform 260ms var(--spring), width 160ms; }
+
+  /* Turns while the request runs, finishes the current turn (app.js) */
+  .icon-btn.spinning svg { animation: spin 700ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
   .chevron { transition: transform 200ms var(--ease-out); }
   button.row:active .chevron { transform: translateX(3px); }
 
   /* Saved / changed feedback */
-  .flash { animation: flash 900ms ease-out; }
+  .flash { animation: flash 550ms var(--ease-out); }
   @keyframes flash { 0% { background: color-mix(in srgb, var(--accent) 22%, transparent); } }
   .shake { animation: shake 360ms; }
   @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
@@ -718,8 +729,21 @@ button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12
   .bottom-bar { animation: bar-in 360ms var(--ease-out); }
   @keyframes bar-in { from { transform: translateY(100%); } }
 
-  .toast { transition: transform 260ms var(--spring), opacity 200ms; }
+  /* In with a spring, out quickly and without overshoot */
+  .toast { transition: transform 170ms var(--ease-out), opacity 170ms var(--ease-out); }
+  .toast.shown { transition: transform 260ms var(--spring), opacity 200ms; }
 
   .btn.busy { animation: busy 1s ease-in-out infinite; }
   @keyframes busy { 50% { opacity: 0.55; } }
+}
+
+/* Reduced motion: nothing moves, scales or blurs. Views, late data and hero
+   texts only fade, at most 200 ms; the rest (stagger, flash, shake, spin,
+   pill, switch knob) is instant. app.js plays only these classes then */
+@media (prefers-reduced-motion: reduce) {
+  .view.enter-fade, .view.enter-right, .view.enter-left, .view.enter-push, .view.enter-pop,
+  .fade-in, .loaded { animation: fade-in 180ms ease-out; }
+  @keyframes fade-in { from { opacity: 0; } }
+
+  .toast { transform: none; transition: opacity 180ms ease-out; }
 }

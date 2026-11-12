@@ -5,7 +5,12 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const SVG_NS = "http://www.w3.org/2000/svg";
 const TABS = ["status", "modules", "logs"];
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Followed live: the system setting can change while the panel is open
+const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+let reducedMotion = motionQuery.matches;
+const onMotionChange = (e) => (reducedMotion = e.matches);
+if (motionQuery.addEventListener) motionQuery.addEventListener("change", onMotionChange);
+else if (motionQuery.addListener) motionQuery.addListener(onMotionChange); // old WebViews
 // A view waits this long for its data, so it slides in already filled
 const WAIT_FOR_DATA = 350;
 
@@ -330,12 +335,16 @@ function chevron() {
 // Pending end handlers of `replay`: node -> {class: handler}
 const replays = new WeakMap();
 
+// With reduced motion app.css turns these into a short fade; the other
+// classes (flash, shake, stagger...) have no animation then
+const CALM_CLASSES = new Set(["enter-fade", "enter-right", "enter-left", "enter-push", "enter-pop", "fade-in", "loaded"]);
+
 // Play a CSS animation class on `node` once. The class is removed at the
 // end: otherwise the animation replays every time the view is shown again.
 // `animated`: the element that runs the animation, when the class on `node`
-// animates a child (`.icon-btn.spin svg`)
+// animates a child
 function replay(node, cls, animated = node) {
-  if (!node || reducedMotion) return;
+  if (!node || (reducedMotion && !CALM_CLASSES.has(cls))) return;
   const pending = replays.get(node) || {};
   if (pending[cls]) pending[cls](); // a replay before the end: drop the old handler
   node.classList.remove(cls);
@@ -347,6 +356,12 @@ function replay(node, cls, animated = node) {
     node.removeEventListener("animationcancel", done);
     delete pending[cls];
   };
+  // Nothing started (a hidden node, no animation for this class): no end
+  // event would come, the class must not stay
+  if (animated.getAnimations && !animated.getAnimations().some((a) => a.animationName)) {
+    node.classList.remove(cls);
+    return;
+  }
   // Other animations of children bubble up too: they don't end this one.
   // A cancel comes late, also from the animation this replay restarted:
   // it counts only if nothing runs any more (e.g. the view was hidden)
@@ -364,6 +379,37 @@ function replay(node, cls, animated = node) {
 const flash = (node) => replay(node, "flash");
 const shake = (node) => replay(node, "shake");
 const fadeIn = (node) => replay(node, "fade-in");
+
+// Resolves when the running transitions and animations of `node` and its
+// pseudo-elements (a switch knob) end, at most `limit` ms later
+function settled(node, limit = 400) {
+  const running = node.getAnimations ? node.getAnimations({ subtree: true }) : [];
+  if (!running.length) return Promise.resolve();
+  return Promise.race([Promise.all(running.map((a) => a.finished.catch(() => {}))), sleep(limit)]);
+}
+
+// The icon of `button` turns at a constant speed while `promise` runs, then
+// finishes its turn instead of snapping back
+const SPIN_TURN = 700;
+function spinWhile(button, promise) {
+  const svg = $("svg", button);
+  if (reducedMotion || !svg) return promise;
+  button.classList.add("spinning");
+  const stop = () => {
+    const turn = svg.getAnimations ? svg.getAnimations().find((a) => a.animationName === "spin") : null;
+    if (!turn) return button.classList.remove("spinning");
+    const left = SPIN_TURN - ((turn.currentTime || 0) % SPIN_TURN);
+    let timer = 0;
+    const end = () => {
+      clearTimeout(timer);
+      svg.removeEventListener("animationiteration", end);
+      button.classList.remove("spinning");
+    };
+    svg.addEventListener("animationiteration", end);
+    timer = setTimeout(end, left + 50); // the event is missed if the view was hidden
+  };
+  return promise.finally(stop);
+}
 
 // Children of `node` appear one after another (first screen only)
 function stagger(node) {
@@ -389,9 +435,10 @@ function placePill(container, active, instant = false) {
   }
 }
 
+const activeButton = (container) => $("button[aria-selected='true'], button[aria-checked='true']", container);
+
 function placeAllPills(instant = false) {
-  placePill($(".tabs"), $(".tabs button[aria-selected='true']"), instant);
-  placePill($(".levels"), $(".levels button[aria-checked='true']"), instant);
+  for (const container of $$(".tabs, .levels")) placePill(container, activeButton(container), instant);
 }
 
 let toastTimer = null;
@@ -421,7 +468,7 @@ function toast(text, isError = false) {
 function hideToast() {
   const node = $("#toast");
   node.classList.remove("shown");
-  toastLeaveTimer = setTimeout(() => (node.textContent = ""), reducedMotion ? 0 : 260);
+  toastLeaveTimer = setTimeout(() => (node.textContent = ""), 180); // after the fade out
 }
 
 function confirmAction(text) {
@@ -541,7 +588,8 @@ function showView(name, animation = "fade") {
 
 /* The view slides in as one piece: its data is rendered first (waiting at
    most WAIT_FOR_DATA), so content doesn't jump or animate inside a moving
-   view. Data that comes later only fades in, in `fadeTargets`. */
+   view. Data that comes later only fades in, in `fadeTargets` (selectors
+   or nodes, or a function returning them, called after the data is in). */
 async function navigate(token, view, animation, request, onData, { fadeTargets = [], after } = {}) {
   let data = null;
   let failed = null;
@@ -561,17 +609,28 @@ async function navigate(token, view, animation, request, onData, { fadeTargets =
   if (token !== navToken) return;
   if (failed) return handleError(failed);
   onData(data);
-  fadeTargets.forEach((target) => fadeIn($(target)));
+  const targets = typeof fadeTargets === "function" ? fadeTargets() : fadeTargets;
+  targets.forEach((target) => fadeIn(typeof target === "string" ? $(target) : target));
   if (after) after(true);
 }
 
-function selectTab(tab, initial = false) {
+// `node` and the blocks after it in its view: when late data changes its
+// height, they move, so they fade in with it instead of jumping
+function fromNode(node) {
+  const out = [];
+  for (let n = node; n; n = n.nextElementSibling) if (!n.hidden) out.push(n);
+  return out;
+}
+
+// `keyboard`: arrows on the tablist switch views without a slide, a key
+// held down or pressed quickly must not queue up motion
+function selectTab(tab, { initial = false, keyboard = false } = {}) {
   const token = ++navToken;
   const from = TABS.indexOf(state.tab);
   const to = TABS.indexOf(tab);
   let animation = to > from ? "right" : to < from ? "left" : "fade";
   if (state.current && tab === "modules") animation = "pop";
-  if (initial) animation = null; // the first screen uses its own entrance
+  if (initial || keyboard) animation = null; // the first screen uses its own entrance
   if (tab !== state.tab) haptic.select();
 
   state.tab = tab;
@@ -636,20 +695,23 @@ function tickUptime() {
   $("#uptime-value").textContent = formatUptime(seconds);
 }
 
-// Fill a placeholder: only the first time it fades in from the skeleton
-function fill(selector, text) {
+// Fill a placeholder: only the first time it leaves the skeleton, with
+// `reveal` it fades in then
+function fill(selector, text, reveal = false) {
   const node = $(selector);
   node.textContent = text;
   if (node.classList.contains("skeleton")) {
     node.classList.remove("skeleton");
-    replay(node, "loaded");
+    if (reveal) replay(node, "loaded");
   }
   return node;
 }
 
+// Status rows are filled without a reveal: on the first show they appear
+// one after another (stagger in loadStatus), a second effect was too much
 function renderStatus(s) {
-  fill("#acc-name", s.account.name);
-  fill("#acc-user", s.account.username ? "@" + s.account.username : `id ${s.account.id}`);
+  fill("#acc-name", s.account.name, true);
+  fill("#acc-user", s.account.username ? "@" + s.account.username : `id ${s.account.id}`, true);
   fill("#st-version", s.version);
   const build = fill("#st-build", s.build || t("status.build_unknown"));
   if (s.build_url) build.href = s.build_url;
@@ -888,7 +950,9 @@ function openModule(m) {
       state.moduleData = data;
       renderModuleData(m, data);
     },
-    { fadeTargets: ["#md-page", "#md-config"] }
+    // The page and settings replace skeletons of another height: the titles,
+    // commands and Unload under them fade in too, instead of jumping
+    { fadeTargets: () => fromNode(m.page ? $("#md-page") : m.config ? $("#md-config") : null) }
   );
 }
 
@@ -945,12 +1009,15 @@ function renderPage(m, sections) {
   $("#md-page").replaceChildren(...nodes);
 }
 
-async function pageAction(m, widget, value) {
+// `ready`: resolves when the control may be replaced (a switch knob has
+// finished sliding)
+async function pageAction(m, widget, value, ready) {
   const data = await api(`/api/modules/${enc(m.class)}/page`, {
     method: "POST",
     body: { id: widget.id, value },
   });
   modulesAt = 0; // an action may load or unload modules
+  await ready;
   if (state.current !== m) return;
 
   if (state.moduleData) state.moduleData.page = data.sections;
@@ -969,12 +1036,14 @@ const failWith = (node) => (err) => {
   handleError(err);
 };
 
-// Switch that saves itself with `save(checked)`; turned back if it fails
+// Switch that saves itself with `save(checked, ready)`; turned back if it
+// fails. The saved row is rendered anew: `ready` holds that back until the
+// knob has slid (260 ms), a faster answer made it jump to the end
 function bindSwitch(input, row, save) {
   input.addEventListener("change", () => {
     haptic.impact("light");
     input.disabled = true;
-    save(input.checked).catch((err) => {
+    save(input.checked, settled(input)).catch((err) => {
       input.checked = !input.checked;
       input.disabled = false;
       failWith(row)(err);
@@ -1049,7 +1118,7 @@ function renderWidget(m, w) {
       if (e.target === input || e.target.tagName === "LABEL") return; // native
       input.click();
     });
-    bindSwitch(input, row, (checked) => pageAction(m, w, checked));
+    bindSwitch(input, row, (checked, ready) => pageAction(m, w, checked, ready));
     return row;
   }
 
@@ -1137,11 +1206,13 @@ const showDefault = (opt) =>
       ? t("config.empty")
       : opt.default;
 
-async function saveOption(m, opt, value, node) {
+// `ready`: as in pageAction
+async function saveOption(m, opt, value, node, ready) {
   const data = await api(`/api/modules/${enc(m.class)}/config`, {
     method: "POST",
     body: { key: opt.key, value, raw: Boolean(opt.raw) },
   });
+  await ready;
   Object.assign(opt, data, { raw: false });
   const fresh = renderOption(m, opt);
   node.replaceWith(fresh);
@@ -1187,7 +1258,7 @@ function renderOption(m, opt) {
       ),
       input
     );
-    bindSwitch(input, node, (checked) => saveOption(m, opt, checked ? "True" : "False", node));
+    bindSwitch(input, node, (checked, ready) => saveOption(m, opt, checked ? "True" : "False", node, ready));
     return node;
   }
 
@@ -1343,8 +1414,7 @@ function announceLogs(text) {
 }
 
 async function refreshLogs() {
-  replay($("#logs-refresh"), "spin", $("#logs-refresh svg"));
-  const data = await fetchLogs();
+  const data = await spinWhile($("#logs-refresh"), fetchLogs());
   if (!isCurrentLogs(data)) return;
   const fresh = renderLogs(data);
   scrollLogsDown(true);
@@ -1402,13 +1472,17 @@ function init() {
   $("#logs-refresh").addEventListener("click", () => refreshLogs().catch(handleError));
   $("#language").addEventListener("change", (e) => setLanguage(e.target.value).catch(handleError));
   $$(".levels button").forEach((b) => b.addEventListener("click", () => changeLevel(b).catch(handleError)));
-  rovingKeys($(".tabs"), (b) => selectTab(b.dataset.tab));
+  rovingKeys($(".tabs"), (b) => selectTab(b.dataset.tab, { keyboard: true }));
   rovingKeys($(".levels"), (b) => changeLevel(b).catch(handleError));
 
   // Buttons change size not only with the window: e.g. when the page gets
-  // a scrollbar after the logs are loaded, so pills follow their containers
+  // a scrollbar after the logs are loaded, so pills follow their containers.
+  // Only the pill of a resized container jumps: the log bar appearing must
+  // not cut the slide of the tab pill
   if ("ResizeObserver" in window) {
-    const observer = new ResizeObserver(() => placeAllPills(true));
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) placePill(target, activeButton(target), true);
+    });
     observer.observe($(".tabs"));
     observer.observe($(".levels"));
   } else {
@@ -1416,7 +1490,7 @@ function init() {
   }
 
   setInterval(tickUptime, 1000);
-  selectTab("status", true);
+  selectTab("status", { initial: true });
 }
 
 init();
