@@ -121,19 +121,21 @@ def get_version_raw():
     return ".".join(list(map(str, list(main.__version__))))
 
 
-def get_git_info():
+@functools.lru_cache(maxsize=None)
+def _git_info():
     try:
         # Repo of the userbot itself, not of the current working directory
         repo = git.Repo(os.path.dirname(get_base_dir()))
-        ver = repo.heads[0].commit.hexsha
+        ver = repo.head.commit.hexsha  # Checked out commit, not the first branch
     except Exception:
         ver = ""
-    return [
-        ver,
-        f"{REPO_URL}/commit/{ver}"
-        if ver
-        else "",
-    ]
+    return ver, f"{REPO_URL}/commit/{ver}" if ver else ""
+
+
+def get_git_info():
+    """[commit hash, link to it] of the running build. Cached: an update
+    always restarts the process"""
+    return list(_git_info())
 
 
 def get_uv():
@@ -328,7 +330,7 @@ async def answer(message, response, **kwargs):
             response.name = name
 
         if message.media is not None and edit:
-            await message.edit(file=response, **kwargs)
+            ret = (await message.edit(file=response, **kwargs),)
         else:
             kwargs.setdefault(
                 "reply_to",
@@ -380,7 +382,7 @@ def merge(a, b):
                 b[key] = list(set(b[key] + a[key]))
             else:
                 b[key] = a[key]
-
-        b[key] = a[key]
+        else:
+            b[key] = a[key]
 
     return b

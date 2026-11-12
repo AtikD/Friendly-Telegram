@@ -40,7 +40,6 @@ from telethon.errors.rpcerrorlist import (
 from telethon.network.connection import ConnectionTcpFull
 from telethon.network.connection import ConnectionTcpMTProxyRandomizedIntermediate
 from telethon.sessions import StringSession
-from telethon.tl.functions.channels import DeleteChannelRequest
 
 from . import log, utils, loader
 from .database import backend, frontend
@@ -52,7 +51,8 @@ __version__ = (3, 2, 0)
 
 # Repo root: sessions, `api_token.txt` and the database live here
 BASE_DIR = os.path.dirname(utils.get_base_dir())
-
+# Process-level settings (see `loader.use_fs_for_modules` too)
+CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
 
 def run_config(db, data_root, phone=None, modules=None):
@@ -65,7 +65,7 @@ def run_config(db, data_root, phone=None, modules=None):
 def get_config_key(key):
     """Parse and return key from config"""
     try:
-        with open("config.json", "r") as f:
+        with open(CONFIG_PATH, "r") as f:
             config = json.loads(f.read())
 
         return config.get(key, False)
@@ -75,26 +75,21 @@ def get_config_key(key):
 
 def save_config_key(key, value):
     try:
-        # Try to open our newly created json config
-        with open("config.json", "r") as f:
+        with open(CONFIG_PATH, "r") as f:
             config = json.loads(f.read())
     except FileNotFoundError:
-        # If it doesn't exist, just default config to none
-        # It won't cause problems, bc after new save
-        # we will create new one
+        # It will be created now
         config = {}
 
-    # Assign config value
+    if key in config and config[key] == value:
+        return True  # Don't rewrite the file for nothing
+
     config[key] = value
 
-    # And save config
-    with open("config.json", "w") as f:
+    with open(CONFIG_PATH, "w") as f:
         f.write(json.dumps(config))
 
     return True
-
-
-save_config_key("use_fs_for_modules", get_config_key("use_fs_for_modules"))
 
 
 def _port_in_use(port):
@@ -114,10 +109,6 @@ def gen_port():
         port = random.randint(1024, 65535)
 
     return port
-
-
-def save_db_type(use_file_db):
-    return save_config_key("use_file_db", use_file_db)
 
 
 def parse_arguments():
@@ -233,12 +224,9 @@ def get_api_token(arguments, use_default_app=False):
             api_token = api_token_type(*[line.strip() for line in f.readlines()])
     except FileNotFoundError:
         try:
-            from . import api_token
-        except ImportError:
-            try:
-                api_token = api_token_type(os.environ["api_id"], os.environ["api_hash"])
-            except KeyError:
-                api_token = None
+            api_token = api_token_type(os.environ["api_id"], os.environ["api_hash"])
+        except KeyError:
+            api_token = None
 
     return api_token
 
@@ -288,7 +276,7 @@ def install_stop_handlers(loop, clients):
         try:
             loop.add_signal_handler(sig, stop)
         except (NotImplementedError, RuntimeError):
-            pass  # Windows: no signal handlers in event loop
+            pass
 
 
 class SuperList(list):
@@ -464,6 +452,14 @@ def main():  # noqa: C901
         loop.run_until_complete(panel.stop())
 
 
+def _commits_behind_origin():
+    """`git log --oneline` of commits in the last fetched origin/master,
+    which the running build doesn't have"""
+    import git
+
+    return git.Repo(BASE_DIR).git.log(["HEAD..origin/master", "--oneline"])
+
+
 async def amain_wrapper(client, *args, **kwargs):
     """
     Wrapper around amain so we don't have to
@@ -479,13 +475,13 @@ async def amain(first, client, allclients, panel, arguments):
     """Entrypoint for async init, run once for each user"""
     setup = arguments.setup
     client.parse_mode = "HTML"
-    await client.start()
+    # Already started: `main()` and `async with client` in `amain_wrapper`
 
     handlers = logging.getLogger().handlers
     db = backend.CloudBackend(client)
 
     if setup:
-        await db.init(lambda e: None)
+        await db.init()
         jdb = await db.do_download()
 
         try:
@@ -515,8 +511,7 @@ async def amain(first, client, allclients, panel, arguments):
         )
 
         if pdb is None:
-            await client(DeleteChannelRequest(db.db))
-            return
+            return  # Nothing to save
 
         try:
             await db.do_upload(json.dumps(pdb))
@@ -552,12 +547,15 @@ async def amain(first, client, allclients, panel, arguments):
     await dispatcher.init(client)
     modules.check_security = dispatcher.check_security
 
-    client.add_event_handler(dispatcher.handle_incoming, events.NewMessage)
-    client.add_event_handler(dispatcher.handle_incoming, events.ChatAction)
+    # Telethon awaits handlers one by one, in this order: commands go first,
+    # so they don't wait for watchers. `handle_command` changes only a copy
+    # of the message, watchers still see the original
     client.add_event_handler(
         dispatcher.handle_command, events.NewMessage(forwards=False)
     )
     client.add_event_handler(dispatcher.handle_command, events.MessageEdited())
+    client.add_event_handler(dispatcher.handle_incoming, events.NewMessage)
+    client.add_event_handler(dispatcher.handle_incoming, events.ChatAction)
     client.add_event_handler(dispatcher.handle_deleted, events.MessageDeleted())
 
     modules.register_all(to_load)
@@ -574,12 +572,9 @@ async def amain(first, client, allclients, panel, arguments):
 
     if first:
         try:
-            import git
-
-            repo = git.Repo()
-
-            build = repo.heads[0].commit.hexsha
-            diff = repo.git.log(["HEAD..origin/master", "--oneline"])
+            build = utils.get_git_info()[0]
+            # `git log` is a subprocess: don't block the event loop with it
+            diff = await utils.run_sync(_commits_behind_origin)
             _platform = utils.get_platform_name()
             p = log.paint
 

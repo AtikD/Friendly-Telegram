@@ -64,7 +64,7 @@ class Database(dict):
             self._waiter.set()
             return
 
-        await self._backend.init(self.reload)
+        await self._backend.init()
         db = await self._backend.do_download()
 
         if db is not None:
@@ -85,19 +85,17 @@ class Database(dict):
         except Exception:
             logging.info("Database close failed", exc_info=True)
 
-        if self._backend is not None:
-            self._backend.close()
-
     def save(self):
-        if self._pending is not None and not self._pending.cancelled():
-            self._pending.cancel()
-
         if self._sync_future is None or self._sync_future.done():
             self._sync_future = NotifyingFuture(on_await=self._cancel_then_set)
 
-        self._pending = asyncio.ensure_future(
-            _wait_then_do(10, self._set)
-        )  # Delay database ops by 10s
+        # Keep an already scheduled save instead of restarting the timer:
+        # frequent writes must not postpone saving forever. `_set` serializes
+        # the latest data, so changes made until then are saved too
+        if self._pending is None or self._pending.done():
+            self._pending = asyncio.ensure_future(
+                _wait_then_do(10, self._set)
+            )  # Delay database ops by 10s
         return self._sync_future
 
     def get(self, owner, key, default=None):
@@ -111,48 +109,35 @@ class Database(dict):
         return self.save()
 
     def _cancel_then_set(self):
-        if self._pending is not None and not self._pending.cancelled():
+        if self._pending is not None and not self._pending.done():
             self._pending.cancel()
 
         self._pending = asyncio.ensure_future(self._set())
         # Restart the task, but without the delay, because someone is waiting for us
 
     async def _set(self):
-        if self._noop:
-            self._sync_future.set_result(True)
-            return
-
         if self._loading:
             await self._waiter.wait()
 
-        future = self._sync_future
+        # From here on, a change needs a new save and a new future: this one
+        # resolves when the data serialized below is written
+        future, self._sync_future = self._sync_future, None
+        if self._pending is asyncio.current_task():
+            self._pending = None
+
         try:
-            await self._backend.do_upload(json.dumps(self))
+            if not self._noop:
+                await self._backend.do_upload(json.dumps(self))
         except Exception as e:
-            if not future.done():
+            # Nobody may be awaiting the future, so log it here
+            logging.exception("Database save failed")
+            if future is not None and not future.done():
                 future.set_exception(e)
+                future.exception()  # Retrieved: no "never retrieved" warning
             return
 
-        if not future.done():
+        if future is not None and not future.done():
             future.set_result(True)
-
-    async def reload(self, event):
-        if self._noop:
-            return
-
-        try:
-            self._waiter.clear()
-            self._loading = True
-
-            if self._pending is not None:
-                self._pending.cancel()
-
-            db = await self._backend.do_download()
-            self.clear()
-            self.update(**json.loads(db))
-        finally:
-            self._loading = False
-            self._waiter.set()
 
     async def store_asset(self, message):
         return await self._backend.store_asset(message)

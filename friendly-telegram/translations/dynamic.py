@@ -19,7 +19,7 @@
 
 
 class Strings:
-    """Strings of a module: a langpack (`.dllangpack`) wins, then the module's
+    """Strings of a module: a langpack (`.addtrnsl`) wins, then the module's
     own translation (`strings_ru = {...}` next to `strings`), then `strings`.
     The language is the one set with `.setlang` (or in the panel)"""
 
@@ -31,7 +31,8 @@ class Strings:
         self._translations = translations or {}
 
     def __getitem__(self, key):
-        return self._babel.getkey(self._prefix + key) or self._strings[key]
+        # Same lookup as `self.strings(key)`, in the preferred language
+        return self(key)
 
     def _builtin(self, key, lang_code):
         languages = [lang_code] if lang_code else getattr(self._babel, "languages", [])

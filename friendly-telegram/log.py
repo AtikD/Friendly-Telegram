@@ -107,14 +107,28 @@ class ColorStreamHandler(logging.StreamHandler):
             self.handleError(record)
 
 
+# Libraries which log every request and update at DEBUG. They would flood the
+# memory buffer, so they log DEBUG only when the configured loglevel is DEBUG
+NOISY_LOGGERS = ("telethon", "aiogram", "aiohttp", "asyncio")
+
+
+def set_library_levels(level):
+    """Let noisy libraries log DEBUG only if the userbot's `level` is DEBUG"""
+    for name in NOISY_LOGGERS:
+        logging.getLogger(name).setLevel(
+            logging.NOTSET if level <= logging.DEBUG else logging.INFO
+        )
+
+
 class MemoryHandler(logging.Handler):
     """
-    Keeps 2 buffers.
-    One for dispatched messages.
-    One for unused messages.
-    When the length of the 2 together is 100
-    truncate to make them 100 together,
-    first trimming handled then unused.
+    Keeps 2 buffers, both in chronological order.
+    `handledbuffer` - records already sent to `target`.
+    `buffer` - records below the loglevel, not sent yet.
+    Together they hold at most `capacity` records,
+    the handled ones are dropped first.
+    A record of the loglevel (`setLevel`, WARNING by default) is sent to
+    `target` with the unsent INFO+ records before it, for context.
     """
 
     def __init__(self, target, capacity):
@@ -127,6 +141,7 @@ class MemoryHandler(logging.Handler):
 
     def setLevel(self, level):
         self.lvl = level
+        set_library_levels(level)
 
     def dump(self):
         """Return a list of logging entries"""
@@ -136,29 +151,31 @@ class MemoryHandler(logging.Handler):
         """Return all entries of minimum level as list of strings"""
         return [
             self.target.format(record)
-            for record in (self.buffer + self.handledbuffer)
+            for record in self.dump()
             if record.levelno >= lvl
         ]
 
     def emit(self, record):
-        if len(self.buffer) + len(self.handledbuffer) >= self.capacity:
-            if self.handledbuffer:
-                del self.handledbuffer[0]
-            else:
-                del self.buffer[0]
-        self.buffer.append(record)
-        if record.levelno >= self.lvl >= 0:
-            self.acquire()
-            try:
+        self.acquire()
+        try:
+            if len(self.buffer) + len(self.handledbuffer) >= self.capacity:
+                if self.handledbuffer:
+                    del self.handledbuffer[0]
+                else:
+                    del self.buffer[0]
+            self.buffer.append(record)
+            if record.levelno >= self.lvl >= 0:
+                # Replay the context, but not debug: it's in `.logs` anyway
                 for precord in self.buffer:
-                    self.target.handle(precord)
+                    if precord is record or precord.levelno >= logging.INFO:
+                        self.target.handle(precord)
                 self.handledbuffer = (
                     self.handledbuffer[-(self.capacity - len(self.buffer)) :]
                     + self.buffer
                 )
                 self.buffer = []
-            finally:
-                self.release()
+        finally:
+            self.release()
 
 
 def get_memory_handler():
@@ -174,6 +191,8 @@ def init():
     handler = ColorStreamHandler()
     handler.setFormatter(formatter)
     logging.getLogger().handlers = []
-    logging.getLogger().addHandler(MemoryHandler(handler, 2500))
+    memory = MemoryHandler(handler, 2500)
+    memory.setLevel(logging.WARNING)  # Until the database gives the loglevel
+    logging.getLogger().addHandler(memory)
     logging.getLogger().setLevel(0)
     logging.captureWarnings(True)

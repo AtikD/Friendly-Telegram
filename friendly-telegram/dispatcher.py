@@ -18,6 +18,7 @@
 
 import asyncio
 import collections
+import copy
 import logging
 import re
 import traceback
@@ -27,18 +28,28 @@ from telethon import types
 
 from . import utils, main, security, loader
 
-# Keys for layout switch
-ru_keys = """ёйцукенгшщзхъфывапролджэячсмитьбю.Ё"№;%:?ЙЦУКЕНГ
-ШЩЗХЪФЫВАПРОЛДЖЭ/ЯЧСМИТЬБЮ, """
-en_keys = """`qwertyuiop[]asdfghjkl;'zxcvbnm,./~@#$%^&QWERTYUIOP{
-}ASDFGHJKL:"|ZXCVBNM<>? """
-
 
 def _decrement_ratelimit(delay, data, key, severity):
     def inner():
-        data[key] = max(0, data[key] - severity)
+        value = data.get(key, 0) - severity
+        if value > 0:
+            data[key] = value
+        else:
+            data.pop(key, None)  # Don't keep every chat and user forever
 
     asyncio.get_running_loop().call_later(delay, inner)
+
+
+def _censor(message):
+    """`utils.censor` once per message: both handlers get the same object"""
+    if not getattr(message, "_ftg_censored", False):
+        utils.censor(message)
+        try:
+            message._ftg_censored = True
+        except AttributeError:
+            pass
+
+    return message
 
 
 class CommandDispatcher:
@@ -76,8 +87,6 @@ class CommandDispatcher:
             self._ratelimit_storage_user[message.sender_id] = user
             if user > self._ratelimit_max_user:
                 ret = False
-            else:
-                self._ratelimit_storage_chat[message.chat_id] = chat
 
             _decrement_ratelimit(
                 self._ratelimit_max_user * severity,
@@ -91,6 +100,7 @@ class CommandDispatcher:
             )
 
         chat += severity
+        self._ratelimit_storage_chat[message.chat_id] = chat
 
         if chat > self._ratelimit_max_chat:
             ret = False
@@ -119,7 +129,7 @@ class CommandDispatcher:
             prefix = prefix[0]
             self._db.set(main.__name__, "command_prefix", prefix)
 
-        change = str.maketrans(ru_keys + en_keys, en_keys + ru_keys)
+        change = loader.LAYOUT_SWITCH
 
         if event.message.message.startswith(prefix):
             translated = False
@@ -139,7 +149,13 @@ class CommandDispatcher:
             logging.debug("Ignoring inline bot.")
             return
 
-        message = utils.censor(event.message)
+        # The command is handled before watchers, which get the same message
+        # object (`handle_incoming`), so change only a copy: text, entities
+        # and `edit`/`reply` (grep) of the original stay untouched
+        message = copy.copy(_censor(event.message))
+        if message.entities:
+            message.entities = [copy.copy(ent) for ent in message.entities]
+
         blacklist_chats = self._db.get(main.__name__, "blacklist_chats", [])
         whitelist_chats = self._db.get(main.__name__, "whitelist_chats", [])
         whitelist_modules = self._db.get(main.__name__, "whitelist_modules", [])
@@ -165,7 +181,8 @@ class CommandDispatcher:
             )
             return
 
-        logging.debug(message)
+        # Not the message itself: a log record would keep it alive in the buffer
+        logging.debug("Command message %s in chat %s", message.id, message.chat_id)
         # Make sure we don't get confused about spaces or other stuff in the prefix
         message.message = message.message[len(prefix) :]
 
@@ -221,11 +238,8 @@ class CommandDispatcher:
             if message.is_channel and message.is_group:
                 my_id = (await message.client.get_me(True)).user_id
                 chat = await message.get_chat()
-                if (
-                    chat.title.startswith(f"friendly-{my_id}-")
-                    or chat.title == "geektg-log"
-                ):
-                    logging.warning("Ignoring message in datachat \\ logging chat")
+                if (chat.title or "").startswith(f"friendly-{my_id}-"):
+                    logging.warning("Ignoring message in datachat")
                     return
 
             message.message = txt + message.message[len(command) :]
@@ -348,15 +362,6 @@ class CommandDispatcher:
                         message.reply = my_reply
                         message.respond = my_respond
 
-            # Feature for CommandsLogger module
-            try:
-                if getattr(loader, "mods", False):
-                    for mod in loader.mods:
-                        if mod.name == "CommandsLogger":
-                            await mod.process_log(message)
-            except Exception:
-                pass
-
             try:
                 await func(message)
             except Exception:
@@ -383,26 +388,30 @@ class CommandDispatcher:
     async def handle_incoming(self, event):
         """Handle all incoming messages"""
         logging.debug("Incoming message!")
-        message = utils.censor(getattr(event, "message", event))
+        message = _censor(getattr(event, "message", event))
         blacklist_chats = self._db.get(main.__name__, "blacklist_chats", [])
         whitelist_chats = self._db.get(main.__name__, "whitelist_chats", [])
         whitelist_modules = self._db.get(main.__name__, "whitelist_modules", [])
+        chat_id = utils.get_chat_id(message)
 
-        if utils.get_chat_id(message) in blacklist_chats or (
-            whitelist_chats and utils.get_chat_id(message) not in whitelist_chats
+        if chat_id in blacklist_chats or (
+            whitelist_chats and chat_id not in whitelist_chats
         ):
             logging.debug("Message is blacklisted")
             return
 
+        bl = self._db.get(main.__name__, "disabled_watchers", {})
+        is_message = isinstance(message, types.Message)
+        watchers = []
+
         for func in self._modules.watchers:
-            bl = self._db.get(main.__name__, "disabled_watchers", {})
             modname = str(func.__self__.__class__.strings["name"])
             if (
                 modname in bl
-                and isinstance(message, types.Message)
+                and is_message
                 and (
                     "*" in bl[modname]
-                    or utils.get_chat_id(message) in bl[modname]
+                    or chat_id in bl[modname]
                     or "only_chats" in bl[modname]
                     and message.is_private
                     or "only_pm" in bl[modname]
@@ -416,25 +425,29 @@ class CommandDispatcher:
                 logging.debug(f"Ignored watcher of module {modname}")
                 continue
 
-            if (
-                f"{str(utils.get_chat_id(message))}.{func.__self__.__module__}"
-                in blacklist_chats
-            ):
+            if f"{chat_id}.{func.__self__.__module__}" in blacklist_chats:
                 logging.debug("Command is blacklisted in chat")
                 continue
 
             if (
                 whitelist_modules
-                and (f"{str(utils.get_chat_id(message))}." + func.__self__.__module__)
-                not in whitelist_modules
+                and f"{chat_id}.{func.__self__.__module__}" not in whitelist_modules
             ):
                 logging.debug("Command is not whitelisted in chat")
                 continue
 
-            try:
-                await func(message)
-            except Exception as e:
-                logging.exception(f"Error running watcher {e}")
+            watchers.append(self._run_watcher(func, message))
+
+        # Concurrently, so one slow watcher doesn't hold up the others
+        if watchers:
+            await asyncio.gather(*watchers)
+
+    @staticmethod
+    async def _run_watcher(func, message):
+        try:
+            await func(message)
+        except Exception as e:
+            logging.exception(f"Error running watcher {e}")
 
     async def handle_deleted(self, event):
         """Handle deleted messages and pass them to modules' `deleted_watcher`

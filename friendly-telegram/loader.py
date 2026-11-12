@@ -40,6 +40,7 @@ class LoadError(Exception):
     def __str__(self) -> str:
         return self._error
 
+
 class ModUnload(Exception):
     """Silent module unloading."""
     def __init__(self, error_message):  # skipcq: PYL-W0231
@@ -48,9 +49,11 @@ class ModUnload(Exception):
     def __str__(self) -> str:
         return self._error
 
+
 def use_fs_for_modules():
     try:
-        with open("config.json", "r") as f:
+        # `config.json` lives in the repo root, whatever the working directory
+        with open(os.path.join(os.path.dirname(utils.get_base_dir()), "config.json"), "r") as f:
             config = json.loads(f.read())
     except Exception:
         return False
@@ -78,10 +81,13 @@ pm = security.pm
 unrestricted = security.unrestricted
 
 MODULES_NAME = "modules"
+# Keys for layout switch: a command typed with the wrong keyboard layout
 ru_keys = """ёйцукенгшщзхъфывапролджэячсмитьбю.Ё"№;%:?ЙЦУКЕНГ
-        ШЩЗХЪФЫВАПРОЛДЖЭ/ЯЧСМИТЬБЮ, """
+ШЩЗХЪФЫВАПРОЛДЖЭ/ЯЧСМИТЬБЮ, """
 en_keys = """`qwertyuiop[]asdfghjkl;'zxcvbnm,./~@#$%^&QWERTYUIOP{
-        }ASDFGHJKL:"|ZXCVBNM<>? """
+}ASDFGHJKL:"|ZXCVBNM<>? """
+# RU <-> EN, shared with the dispatcher (prefix)
+LAYOUT_SWITCH = str.maketrans(ru_keys + en_keys, en_keys + ru_keys)
 
 
 LOADED_MODULES_DIR = os.path.join(utils.get_base_dir(), "loaded_modules")
@@ -281,13 +287,13 @@ class Modules:
             if key.endswith("Mod") and isinstance(value, type) and issubclass(value, Module):
                 ret = value()
 
-        if hasattr(module, "__version__"):
-            ret.__version__ = module.__version__
-
         if ret is None:
             ret = module.register(module_name)
             if not isinstance(ret, Module):
                 raise TypeError(f"Instance is not a Module, it is {type(ret)}")
+
+        if hasattr(module, "__version__"):
+            ret.__version__ = module.__version__
 
         self.complete_registration(ret)
         ret.__origin__ = origin
@@ -371,7 +377,7 @@ class Modules:
 
     def dispatch(self, command):
         """Dispatch command to appropriate module"""
-        change = str.maketrans(ru_keys + en_keys, en_keys + ru_keys)
+        change = LAYOUT_SWITCH
         try:
             return command, self.commands[command.lower()]
         except KeyError:
@@ -449,11 +455,15 @@ class Modules:
         self.inline = inline_manager
 
         try:
+            # A broken module is logged and unloaded by `send_ready_one`. It
+            # re-raises for `.loadmod`, but here it must not stop the rest
+            # (aliases in `_client_ready2`, `added_modules`)
             await asyncio.gather(
                 *[
                     self.send_ready_one(mod, client, db, allclients)
                     for mod in self.modules
-                ]
+                ],
+                return_exceptions=True,
             )
             await asyncio.gather(
                 *[mod._client_ready2(client, db) for mod in self.modules]
