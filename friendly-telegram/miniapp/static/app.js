@@ -65,6 +65,8 @@ const I18N = {
       "The result will be posted to your Saved Messages. The panel address changes after a restart, " +
       "so close this window and open the panel from the bot menu again in a minute.",
     "modules.source": "Module name or link to .py file",
+    // Placeholder: fits next to the button at 320px, the full hint is under the field
+    "modules.source_short": "Name or URL",
     "modules.install": "Install",
     "modules.search": "Search modules",
     "modules.menus": "Menus",
@@ -132,6 +134,7 @@ const I18N = {
       "Результат придёт в «Избранное». После перезапуска адрес панели меняется: закройте это окно " +
       "и через минуту снова откройте панель из меню бота.",
     "modules.source": "Название модуля или ссылка на .py",
+    "modules.source_short": "Имя или URL",
     "modules.install": "Установить",
     "modules.search": "Поиск модулей",
     "modules.menus": "Меню",
@@ -671,6 +674,11 @@ function moduleIcon(m) {
   return m.icon ? el("span", { class: "module-icon", text: m.icon }) : null;
 }
 
+// Own element, so a too long name is cut with an ellipsis (see .module-row)
+function moduleName(text) {
+  return el("span", { class: "name", text });
+}
+
 function renderModules() {
   const query = $("#module-search").value.trim().toLowerCase();
   const match = (m) =>
@@ -685,7 +693,7 @@ function renderModules() {
       el(
         "button",
         { class: "row module-row", type: "button", onclick: () => openModule(m) },
-        el("span", { class: "title" }, moduleIcon(m) || el("span", { class: "module-icon", text: "▦" }), m.name),
+        el("span", { class: "title" }, moduleIcon(m) || el("span", { class: "module-icon", text: "▦" }), moduleName(m.name)),
         chevron()
       )
     )
@@ -711,7 +719,7 @@ function renderModules() {
         el(
           "button",
           { class: "row module-row", type: "button", onclick: () => openModule(m) },
-          el("span", { class: "title" }, moduleIcon(m), m.name),
+          el("span", { class: "title" }, moduleIcon(m), moduleName(m.name)),
           el(
             "span",
             { class: "meta" },
@@ -909,7 +917,7 @@ function renderWidget(m, w) {
     return el(
       "button",
       { class: "row module-row", type: "button", onclick: () => openModuleByClass(w.module).catch(handleError) },
-      el("span", { class: "title", text: w.label }),
+      el("span", { class: "title" }, moduleName(w.label)),
       el("span", { class: "meta" }, w.value || null, chevron())
     );
   }

@@ -101,7 +101,9 @@ code { font-family: var(--mono); font-size: 0.9em; }
 
 /* flow-root: a top margin of the first element in a view must not collapse
    through it and move the whole main by 12px when views are switched */
-main { padding: 0 var(--gutter); max-width: 640px; margin: 0 auto; display: flow-root; }
+/* break-word: a safety net for any block text (module docs, ids, links).
+   Flex items need `anywhere` on their own, see below */
+main { padding: 0 var(--gutter); max-width: 640px; margin: 0 auto; display: flow-root; overflow-wrap: break-word; }
 .view { display: flow-root; }
 
 /* ---------- grouped lists (Telegram settings style) ---------- */
@@ -120,6 +122,7 @@ main { padding: 0 var(--gutter); max-width: 640px; margin: 0 auto; display: flow
   font-size: 14px;
   font-weight: 400;
   color: var(--section-title);
+  overflow-wrap: anywhere;
 }
 
 .row {
@@ -162,14 +165,18 @@ main { padding: 0 var(--gutter); max-width: 640px; margin: 0 auto; display: flow
 
 .row > a:last-child { color: var(--link); }
 
+/* Label of a `label: value` row (status, `ui.row`): keeps its words whole
+   next to a long value, wraps only when it's longer than most of the row */
+.row > span:first-child:not([class]):not(:last-child) { flex-shrink: 0; max-width: 60%; overflow-wrap: anywhere; }
+
 button.row { cursor: pointer; }
 
-.action { color: var(--link); font-size: 16px; }
+.action { color: var(--link); font-size: 16px; overflow-wrap: anywhere; }
 .action.danger { color: var(--danger); }
 .action.primary { color: var(--accent); font-weight: 600; }
 .action:disabled { opacity: 0.5; cursor: default; }
 
-.note { margin: 6px 4px; font-size: 13px; color: var(--hint); }
+.note { margin: 6px 4px; font-size: 13px; color: var(--hint); overflow-wrap: anywhere; }
 
 .chevron { flex: none; width: 8px; height: 13px; color: var(--hint); opacity: 0.6; }
 
@@ -177,8 +184,8 @@ button.row { cursor: pointer; }
 
 .hero { padding: 28px 4px 12px; }
 
-.hero-name { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.2; }
-.hero-user { margin: 2px 0 0; color: var(--hint); }
+.hero-name { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.hero-user { margin: 2px 0 0; color: var(--hint); overflow-wrap: anywhere; }
 
 .uptime {
   margin: 22px 0 0;
@@ -222,6 +229,8 @@ button.row { cursor: pointer; }
 /* ---------- modules ---------- */
 
 .install { display: flex; gap: 8px; margin: 12px 0 0; }
+/* The full hint: the placeholder is short to fit next to the button at 320px */
+.install-note { margin-bottom: 0; }
 
 input[type="text"], input[type="search"], textarea, select {
   width: 100%;
@@ -266,8 +275,14 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 
 .search { margin-top: 8px; }
 
-.module-row .title { font-weight: 500; display: flex; align-items: center; gap: 10px; min-width: 0; }
-.module-row .meta { color: var(--hint); font-size: 14px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+/* A name never shares a narrow line with the badge and the count: when both
+   don't fit, the meta wraps under it (to the right), and only a name longer
+   than the whole row is cut with an ellipsis. The module page shows it in full */
+.module-row { flex-wrap: wrap; row-gap: 2px; }
+/* max-width leaves room for a lone chevron: it never wraps by itself */
+.module-row .title { flex: 1 1 auto; max-width: calc(100% - 20px); font-weight: 500; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.module-row .title > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.module-row .meta { margin-left: auto; color: var(--hint); font-size: 14px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
 .module-row .badge {
   font-size: 12px;
   font-weight: 600;
@@ -293,20 +308,21 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 .empty { padding: 14px 16px; margin: 0; color: var(--hint); font-size: 15px; }
 
 .module-head { padding: 20px 4px 4px; }
-.module-name { margin: 0; font-size: 22px; font-weight: 700; }
-.module-doc { margin: 4px 0 0; color: var(--hint); white-space: pre-line; }
+.module-name { margin: 0; font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.module-doc { margin: 4px 0 0; color: var(--hint); white-space: pre-line; overflow-wrap: anywhere; }
 
 .cmd { display: block; }
-.cmd .name { font-family: var(--mono); font-size: 15px; }
-.cmd .doc { margin-top: 2px; color: var(--hint); font-size: 14px; white-space: pre-line; }
+.cmd .name { font-family: var(--mono); font-size: 15px; overflow-wrap: anywhere; }
+.cmd .doc { margin-top: 2px; color: var(--hint); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
 
 /* ---------- options and module page widgets ---------- */
 
 .option { padding: 12px 16px; }
 .option label { display: block; font-weight: 500; overflow-wrap: anywhere; }
-.option .doc, .switch-row .doc, .select-row .doc { margin: 2px 0 8px; color: var(--hint); font-size: 14px; white-space: pre-line; }
+.option .doc, .switch-row .doc, .select-row .doc { margin: 2px 0 8px; color: var(--hint); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
 .switch-row .doc, .select-row .doc { margin-bottom: 0; }
-.option input, .option textarea { background: var(--bg); font-size: 15px; }
+/* 16px at least: iOS zooms the page into a field with a smaller font */
+.option input, .option textarea { background: var(--bg); font-size: 16px; }
 .option .mono, .option textarea.mono { font-family: var(--mono); }
 .option .default { margin: 6px 0 0; color: var(--hint); font-size: 13px; overflow-wrap: anywhere; }
 
@@ -319,7 +335,7 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 .switch-row, .select-row { cursor: pointer; align-items: center; }
 .switch-row .label, .select-row .label { min-width: 0; flex: 1; }
 .switch-row .label > :first-child, .select-row .label > :first-child { display: block; overflow-wrap: anywhere; cursor: pointer; }
-.label .doc { display: block; }
+.label .doc { display: block; overflow-wrap: anywhere; }
 
 /* iOS-like switch on a real checkbox, so it's accessible */
 .switch {
@@ -493,7 +509,7 @@ body.has-bottom-bar .bottom-bar { display: flex; }
 
 /* ---------- misc ---------- */
 
-.blocked { padding: 25vh 8px 0; text-align: center; color: var(--hint); }
+.blocked { padding: 25vh 8px 0; text-align: center; color: var(--hint); overflow-wrap: anywhere; }
 .blocked .blocked-title { font-size: 20px; font-weight: 700; margin: 0 0 8px; color: var(--text); }
 
 .toast {
@@ -508,6 +524,7 @@ body.has-bottom-bar .bottom-bar { display: flex; }
   background: var(--text);
   color: var(--bg);
   font-size: 15px;
+  overflow-wrap: anywhere;
   z-index: 5;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
 }

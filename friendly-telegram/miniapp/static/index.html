@@ -60,10 +60,12 @@
     <section id="view-modules" class="view" data-view="modules" hidden>
       <form class="install" id="install-form">
         <input id="install-source" type="text" autocomplete="off" spellcheck="false"
-               placeholder="Module name or link to .py file" aria-label="Module name or link"
-               data-i18n-placeholder="modules.source" data-i18n-label="modules.source">
+               placeholder="Name or URL" aria-label="Module name or link to .py file"
+               aria-describedby="install-note"
+               data-i18n-placeholder="modules.source_short" data-i18n-label="modules.source">
         <button type="submit" id="install-btn" data-i18n="modules.install">Install</button>
       </form>
+      <p class="note install-note" id="install-note" data-i18n="modules.source">Module name or link to .py file</p>
       <input id="module-search" class="search" type="search" placeholder="Search modules" aria-label="Search modules"
              data-i18n-placeholder="modules.search" data-i18n-label="modules.search">
       <div id="module-lists">
