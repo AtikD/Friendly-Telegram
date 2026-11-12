@@ -215,6 +215,9 @@ class GeekConfigMod(loader.Module):
         else:
             await call.edit(self.strings("configure"), reply_markup=kb)
 
+    # Edits any module's config, including GIT_ORIGIN_URL and MODULES_REPO
+    # (where code is pulled from): owner-only, like the buttons it opens
+    @loader.owner
     async def configcmd(self, message: Message) -> None:
         """Configure modules"""
         await self.inline__global_config(message)

@@ -79,6 +79,7 @@ class PythonMod(loader.Module):
     miniapp_icon = "🐍"
     _p_code = ""
     _p_output = None  # (ok, text) of the last run
+    _tl_cache = None  # see `_tl_names`
 
     def miniapp_page(self) -> list:
         s = self.strings
@@ -98,17 +99,25 @@ class PythonMod(loader.Module):
             ),
         ]
 
-    def _p_attrs(self) -> dict:
-        """Same names as in .e, without the message"""
+    def _tl_names(self) -> dict:
+        """Classes of telethon.tl.types and .functions, collected once per process"""
+        if PythonMod._tl_cache is None:
+            PythonMod._tl_cache = {
+                **self.get_sub(telethon.tl.types),
+                **self.get_sub(telethon.tl.functions),
+            }
+        return PythonMod._tl_cache
+
+    def _eval_globals(self, message=None, reply=None) -> dict:
+        """Names for code of .e and of the page (there message and reply are None)"""
         return {
-            **self.get_sub(telethon.tl.types),
-            **self.get_sub(telethon.tl.functions),
-            "message": None,
-            "m": None,
-            "event": None,
-            "reply": None,
-            "r": None,
-            "chat": None,
+            **self._tl_names(),
+            "message": message,
+            "m": message,
+            "event": message,
+            "reply": reply,
+            "r": reply,
+            "chat": message.to_id if message is not None else None,
             "client": self._client,
             "c": self._client,
             "telethon": telethon,
@@ -121,19 +130,21 @@ class PythonMod(loader.Module):
             "db": self._db if self._db.get(main.__name__, "enable_db_eval", False) else FakeDb(),
         }
 
+    def _hide_phone(self, text: str) -> str:
+        """Mask the account's phone number in eval output (the client may have none)"""
+        phone = str(getattr(self._client, "phone", "") or "")
+        return text.replace(phone, "📵") if phone else text
+
     async def _p_run(self, code: str) -> str:
         self._p_code = code
-        phone = str(getattr(self._client, "phone", "") or "")
         try:
-            result, ok = str(await meval(code, globals(), **self._p_attrs())), True
+            result, ok = str(await meval(code, globals(), **self._eval_globals())), True
         except FakeDbException:
             raise ui.UIError(self.strings("p_db_needed"))
         except Exception:
             result, ok = format_exc(), False
 
-        if phone:
-            result = result.replace(phone, "📵")
-        self._p_output = (ok, result[:4000])
+        self._p_output = (ok, self._hide_phone(result)[:4000])
         return self.strings("p_done" if ok else "p_failed")
 
     def _p_db(self, value: bool) -> None:
@@ -170,7 +181,6 @@ class PythonMod(loader.Module):
     @loader.owner
     async def ecmd(self, message: Message) -> None:
         """Evaluates python code"""
-        phone = self._client.phone
         ret = self.strings("eval", message)
         try:
             it = await meval(
@@ -192,7 +202,7 @@ class PythonMod(loader.Module):
             )
             return
         except Exception:
-            exc = format_exc().replace(phone, "📵")
+            exc = self._hide_phone(format_exc())
             await utils.answer(
                 message,
                 self.strings("err", message).format(
@@ -205,41 +215,11 @@ class PythonMod(loader.Module):
         ret = ret.format(
             utils.escape_html(utils.get_args_raw(message)), utils.escape_html(it)
         )
-        ret = ret.replace(str(phone), "📵")
+        ret = self._hide_phone(ret)
         await utils.answer(message, ret)
 
     async def getattrs(self, message):
-        reply = await message.get_reply_message()
-        return {
-            **{
-                "message": message,
-                "client": self._client,
-                "reply": reply,
-                "r": reply,
-                **self.get_sub(telethon.tl.types),
-                **self.get_sub(telethon.tl.functions),
-                "event": message,
-                "chat": message.to_id,
-                "telethon": telethon,
-                "utils": utils,
-                "main": main,
-                "f": telethon.tl.functions,
-                "c": self._client,
-                "m": message,
-                "loader": loader,
-                "lookup": self.lookup,
-                "self": self,
-            },
-            **(
-                {
-                    "db": self._db,
-                }
-                if self._db.get(main.__name__, "enable_db_eval", False)
-                else {
-                    "db": FakeDb(),
-                }
-            ),
-        }
+        return self._eval_globals(message, await message.get_reply_message())
 
     def get_sub(self, it, _depth: int = 1) -> dict:
         """Get all callable capitalised objects in an object recursively, ignoring _*"""

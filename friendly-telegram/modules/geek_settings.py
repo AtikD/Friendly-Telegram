@@ -21,6 +21,14 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# key in `friendly-telegram.main` -> (label, default); defaults are the ones
+# the readers use (dispatcher.py), so the menu and the panel show the real state
+FLAGS = {
+    "no_nickname": ("NoNick", False),
+    "grep": ("Grep", False),
+    "inlinelogs": ("InlineLogs", True),
+}
+
 
 @loader.tds
 class GeekSettingsMod(loader.Module):
@@ -30,30 +38,34 @@ class GeekSettingsMod(loader.Module):
         "name": "GeekSettings",
         "watchers": "👀 <b>Watchers:</b>\n\n<b>{}</b>",
         "mod404": "🚫 <b>Watcher {} not found</b>",
-        "already_disabled": "👀 <b>Watcher {} is already disabled</b>",
         "disabled": "👀 <b>Watcher {} is now <u>disabled</u></b>",
         "enabled": "👀 <b>Watcher {} is now <u>enabled</u></b>",
+        "in_chat": " <b>in current chat</b>",
         "args": "🚫 <b>You need to specify watcher name</b>",
         "user_nn": "🔰 <b>NoNick for this user is now {}</b>",
+        "no_reply": "🔰 <b>Reply to a message of the user</b>",
         "no_cmd": "🔰 <b>Please, specify command to toggle NoNick for</b>",
         "cmd_nn": "🔰 <b>NoNick for </b><code>{}</code><b> is now {}</b>",
         "cmd404": "🔰 <b>Command not found</b>",
         "inline_settings": "⚙️ <b>Here you can configure your GeekTG settings</b>",
         "confirm_update": "🪂 <b>Please, confirm that you want to update. Your userbot will be restarted</b>",
         "confirm_restart": "🔄 <b>Please, confirm that you want to restart</b>",
+        "saved": "Configuration value saved!",
+        "updating": "Your userbot is being updated...",
+        "restarting": "Your userbot is being restarted...",
         "p_general": "General",
         "p_prefix": "Command prefix",
-        "p_nonick_doc": "Run commands of sudo users from your own account",
+        "p_nonick_doc": "In groups, accept commands of other users (sudo, support) without @username after the command",
         "p_grep_doc": "Filter command output with | grep",
         "p_inlinelogs_doc": "Send logs with inline buttons",
         "p_watchers": "Watchers",
         "p_watchers_note": "Watchers read incoming messages. Turning one on clears its chat and direction limits set with .watcher",
         "p_only": "Only: {}",
         "p_nonick_warn": "NoNick is on with the default prefix: you may get muted in chats, change the prefix",
-        "p_nonick_cmds": "Commands without NoNick",
-        "p_nonick_cmds_note": "These commands always run from the sender, like .nonickcmd",
-        "p_nonick_users": "Users without NoNick",
-        "p_nonick_users_note": "Commands of these users always run from them, like .nonickuser",
+        "p_nonick_cmds": "Commands without @username",
+        "p_nonick_cmds_note": "Exceptions while NoNick is off: in groups these commands of other users work without @username, like .nonickcmd",
+        "p_nonick_users": "Users without @username",
+        "p_nonick_users_note": "Exceptions while NoNick is off: in groups commands of these users work without @username, like .nonickuser",
         "p_command": "Command",
         "p_user": "User",
         "p_user_ph": "id or @username",
@@ -66,19 +78,36 @@ class GeekSettingsMod(loader.Module):
     }
 
     strings_ru = {
+        "watchers": "👀 <b>Вотчеры:</b>\n\n<b>{}</b>",
+        "mod404": "🚫 <b>Вотчер {} не найден</b>",
+        "disabled": "👀 <b>Вотчер {} теперь <u>выключен</u></b>",
+        "enabled": "👀 <b>Вотчер {} теперь <u>включён</u></b>",
+        "in_chat": " <b>в этом чате</b>",
+        "args": "🚫 <b>Укажите имя вотчера</b>",
+        "user_nn": "🔰 <b>NoNick для этого пользователя: {}</b>",
+        "no_reply": "🔰 <b>Ответьте на сообщение пользователя</b>",
+        "no_cmd": "🔰 <b>Укажите команду, для которой переключить NoNick</b>",
+        "cmd_nn": "🔰 <b>NoNick для </b><code>{}</code><b>: {}</b>",
+        "cmd404": "🔰 <b>Команда не найдена</b>",
+        "inline_settings": "⚙️ <b>Здесь можно настроить GeekTG</b>",
+        "confirm_update": "🪂 <b>Подтвердите обновление. Юзербот будет перезапущен</b>",
+        "confirm_restart": "🔄 <b>Подтвердите перезапуск</b>",
+        "saved": "Настройка сохранена!",
+        "updating": "Юзербот обновляется...",
+        "restarting": "Юзербот перезапускается...",
         "p_general": "Основное",
         "p_prefix": "Префикс команд",
-        "p_nonick_doc": "Выполнять команды sudo-пользователей от вашего аккаунта",
+        "p_nonick_doc": "В группах принимать команды других пользователей (sudo, support) без @username после команды",
         "p_grep_doc": "Фильтр вывода команд через | grep",
         "p_inlinelogs_doc": "Отправлять логи с инлайн-кнопками",
         "p_watchers": "Вотчеры",
         "p_watchers_note": "Вотчеры читают входящие сообщения. Включение снимает ограничения по чатам и направлению, заданные через .watcher",
         "p_only": "Только: {}",
         "p_nonick_warn": "NoNick включён со стандартным префиксом: в чатах могут замутить, смените префикс",
-        "p_nonick_cmds": "Команды без NoNick",
-        "p_nonick_cmds_note": "Эти команды всегда выполняются от отправителя, как в .nonickcmd",
-        "p_nonick_users": "Пользователи без NoNick",
-        "p_nonick_users_note": "Команды этих пользователей всегда выполняются от них, как в .nonickuser",
+        "p_nonick_cmds": "Команды без @username",
+        "p_nonick_cmds_note": "Исключения при выключенном NoNick: в группах эти команды других пользователей работают без @username, как в .nonickcmd",
+        "p_nonick_users": "Пользователи без @username",
+        "p_nonick_users_note": "Исключения при выключенном NoNick: в группах команды этих пользователей работают без @username, как в .nonickuser",
         "p_command": "Команда",
         "p_user": "Пользователь",
         "p_user_ph": "ID или @username",
@@ -142,7 +171,7 @@ class GeekSettingsMod(loader.Module):
 
             await utils.answer(
                 message,
-                self.strings("disabled").format(args) + " <b>in current chat</b>",
+                self.strings("disabled").format(args) + self.strings("in_chat"),
             )
         else:
             for k in disabled_watchers.copy():
@@ -154,7 +183,7 @@ class GeekSettingsMod(loader.Module):
 
             await utils.answer(
                 message,
-                self.strings("enabled").format(args) + " <b>in current chat</b>",
+                self.strings("enabled").format(args) + self.strings("in_chat"),
             )
 
         self._db.set(main.__name__, "disabled_watchers", disabled_watchers)
@@ -226,24 +255,16 @@ class GeekSettingsMod(loader.Module):
         await utils.answer(message, self.strings("disabled").format(args))
 
     async def nonickusercmd(self, message: Message) -> None:
-        """Allow certain command to be executed without nickname"""
+        """<reply> - Toggle: commands of this user work without @username even with NoNick off"""
         reply = await message.get_reply_message()
-        u = reply.sender_id
-        if not isinstance(u, int):
-            u = u.user_id
+        if reply is None or reply.sender_id is None:
+            return await utils.answer(message, self.strings("no_reply"))
 
-        nn = self._db.get(main.__name__, "nonickusers", [])
-        if u not in nn:
-            nn += [u]
-            nn = list(set(nn))  # skipcq: PTC-W0018
-            await utils.answer(message, self.strings("user_nn").format("on"))
-        else:
-            nn = list(set(nn) - {u})
-            await utils.answer(message, self.strings("user_nn").format("off"))
-
-        self._db.set(main.__name__, "nonickusers", nn)
+        on = self._nonick_toggle("nonickusers", reply.sender_id)
+        await utils.answer(message, self.strings("user_nn").format("on" if on else "off"))
 
     async def nonickcmdcmd(self, message: Message) -> None:
+        """<command> - Toggle: this command works without @username even with NoNick off"""
         args = utils.get_args_raw(message)
         if not args:
             return await utils.answer(message, self.strings("no_cmd"))
@@ -251,42 +272,18 @@ class GeekSettingsMod(loader.Module):
         if args not in self.allmodules.commands:
             return await utils.answer(message, self.strings("cmd404"))
 
-        nn = self._db.get(main.__name__, "nonickcmds", [])
-        if args not in nn:
-            nn += [args]
-            nn = list(set(nn))
-            await utils.answer(
-                message,
-                self.strings("cmd_nn").format(
-                    self._db.get(main.__name__, "command_prefix", ".") + args, "on"
-                ),
-            )
-        else:
-            nn = list(set(nn) - {args})
-            await utils.answer(
-                message,
-                self.strings("cmd_nn").format(
-                    self._db.get(main.__name__, "command_prefix", ".") + args,
-                    "off",
-                ),
-            )
-
-        self._db.set(main.__name__, "nonickcmds", nn)
+        on = self._nonick_toggle("nonickcmds", args)
+        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
+        await utils.answer(
+            message, self.strings("cmd_nn").format(utils.escape_html(prefix + args), "on" if on else "off")
+        )
 
     async def inline__setting(self, call: CallbackQuery, key: str, state: bool) -> None:
-        self._db.set(main.__name__, key, state)
-
-        if (
-            key == "no_nickname"
-            and state
-            and self._db.get(main.__name__, "command_prefix", ".") == "."
-        ):
-            await call.answer(
-                "Warning! You enabled NoNick with default prefix! You may get muted in GeekTG chats. Change prefix or disable NoNick!",
-                show_alert=True,
-            )
+        warning = self._miniapp_flag(key, state)
+        if warning:
+            await call.answer(warning, show_alert=True)
         else:
-            await call.answer("Configuration value saved!")
+            await call.answer(self.strings("saved"))
 
         await call.edit(
             self.strings("inline_settings"), reply_markup=self._get_settings_markup()
@@ -310,7 +307,7 @@ class GeekSettingsMod(loader.Module):
             )
             return
 
-        await call.answer("You userbot is being updated...", show_alert=True)
+        await call.answer(self.strings("updating"), show_alert=True)
         await call.delete()
         m = await self._client.send_message("me", ".update")
         await self.allmodules.commands["update"](m)
@@ -330,71 +327,23 @@ class GeekSettingsMod(loader.Module):
             )
             return
 
-        await call.answer("You userbot is being restarted...", show_alert=True)
+        await call.answer(self.strings("restarting"), show_alert=True)
         await call.delete()
         m = await self._client.send_message("me", ".restart")
         await self.allmodules.commands["restart"](m)
 
+    def _flag(self, key: str) -> bool:
+        return self._db.get(main.__name__, key, FLAGS[key][1])
+
     def _get_settings_markup(self) -> list:
         return [
             [
-                (
-                    {
-                        "text": "✅ NoNick",
-                        "callback": self.inline__setting,
-                        "args": (
-                            "no_nickname",
-                            False,
-                        ),
-                    }
-                    if self._db.get(main.__name__, "no_nickname", True)
-                    else {
-                        "text": "🚫 NoNick",
-                        "callback": self.inline__setting,
-                        "args": (
-                            "no_nickname",
-                            True,
-                        ),
-                    }
-                ),
-                (
-                    {
-                        "text": "✅ Grep",
-                        "callback": self.inline__setting,
-                        "args": (
-                            "grep",
-                            False,
-                        ),
-                    }
-                    if self._db.get(main.__name__, "grep", True)
-                    else {
-                        "text": "🚫 Grep",
-                        "callback": self.inline__setting,
-                        "args": (
-                            "grep",
-                            True,
-                        ),
-                    }
-                ),
-                (
-                    {
-                        "text": "✅ InlineLogs",
-                        "callback": self.inline__setting,
-                        "args": (
-                            "inlinelogs",
-                            False,
-                        ),
-                    }
-                    if self._db.get(main.__name__, "inlinelogs", True)
-                    else {
-                        "text": "🚫 InlineLogs",
-                        "callback": self.inline__setting,
-                        "args": (
-                            "inlinelogs",
-                            True,
-                        ),
-                    }
-                ),
+                {
+                    "text": ("✅ " if self._flag(key) else "🚫 ") + label,
+                    "callback": self.inline__setting,
+                    "args": (key, not self._flag(key)),
+                }
+                for key, (label, _) in FLAGS.items()
             ],
             [
                 {
@@ -419,9 +368,9 @@ class GeekSettingsMod(loader.Module):
         remove = self.strings("p_remove")
         watchers, disabled = self.get_watchers()
 
-        def flag(key, label, doc):
+        def flag(key, doc):
             return ui.toggle(
-                key, label, get(key, True), functools.partial(self._miniapp_flag, key), doc=doc
+                key, FLAGS[key][0], self._flag(key), functools.partial(self._miniapp_flag, key), doc=doc
             )
 
         watcher_toggles = []
@@ -443,9 +392,9 @@ class GeekSettingsMod(loader.Module):
 
         return [
             ui.section(
-                flag("no_nickname", "NoNick", self.strings("p_nonick_doc")),
-                flag("grep", "Grep", self.strings("p_grep_doc")),
-                flag("inlinelogs", "InlineLogs", self.strings("p_inlinelogs_doc")),
+                flag("no_nickname", self.strings("p_nonick_doc")),
+                flag("grep", self.strings("p_grep_doc")),
+                flag("inlinelogs", self.strings("p_inlinelogs_doc")),
                 ui.row(self.strings("p_prefix"), prefix, module="CoreMod"),
                 title=self.strings("p_general"),
             ),
@@ -469,9 +418,9 @@ class GeekSettingsMod(loader.Module):
             ),
             ui.section(
                 *[
-                    ui.item(f"nnuser:{user}", await ui.name_of(self._client, user), str(user), remove,
+                    ui.item(f"nnuser:{user}", name, str(user), remove,
                             functools.partial(self._miniapp_nonick, "nonickusers", user, False))
-                    for user in nonick_users
+                    for user, name in zip(nonick_users, await ui.names_of(self._client, nonick_users))
                 ],
                 ui.input("nnuser_add", self.strings("p_user"), "", self._miniapp_nonick_user,
                          placeholder=self.strings("p_user_ph"), submit=self.strings("p_add")),
@@ -481,12 +430,19 @@ class GeekSettingsMod(loader.Module):
         ]
 
     def _miniapp_nonick(self, key: str, value, add: bool) -> None:
+        """Add `value` to or remove it from the `nonickcmds`/`nonickusers` list"""
         current = set(self._db.get(main.__name__, key, []))
         if add:
             current.add(value)
         else:
             current.discard(value)
         self._db.set(main.__name__, key, list(current))
+
+    def _nonick_toggle(self, key: str, value) -> bool:
+        """Toggle `value` in a NoNick exemption list, return whether it is there now"""
+        on = value not in self._db.get(main.__name__, key, [])
+        self._miniapp_nonick(key, value, on)
+        return on
 
     # Not "..._cmd": every method ending in "cmd" becomes a userbot command
     def _miniapp_nonick_command(self, value: str) -> None:
@@ -508,6 +464,7 @@ class GeekSettingsMod(loader.Module):
         self._miniapp_nonick("nonickusers", user.id, True)
 
     def _miniapp_flag(self, key: str, value: bool) -> str:
+        """Set a flag of FLAGS, return a warning or None (shared with .settings)"""
         self._db.set(main.__name__, key, value)
         if key == "no_nickname" and value and (self._db.get(main.__name__, "command_prefix", False) or ".") == ".":
             return self.strings("p_nonick_warn")

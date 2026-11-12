@@ -89,7 +89,8 @@ class GeekSecurityMod(loader.Module):
         "cancel": "🚫 Cancel",
         "confirm": "👑 Confirm",
         "self": "🚫 <b>You can't promote/demote yourself!</b>",
-        "restart": "<i>🔄 Restart may be required to commit changes</i>",
+        "perm_set": "Security value set!",
+        "mask_set": "Bounding mask value set!",
         "p_you": "you, always an owner",
         "p_owner_note": "Full access, including code execution. Like .owneradd",
         "p_sudo_note": "Most commands, but not the owner-only ones. Like .sudoadd",
@@ -104,13 +105,42 @@ class GeekSecurityMod(loader.Module):
         "p_self": "You can't add or remove yourself",
         "p_global": "Allowed globally",
         "p_global_note": "Bounding mask, like .security: a group turned off here can't run any command",
-        "p_owner_mask": "Owner can't be turned off: you would lose access to all commands",
+        "p_owner_mask": "Owner can't be turned off: you would lose access to your commands",
         "p_user_not_found": "Can't find {}",
         "p_not_user": "{} is not a user",
         "p_user_empty": "Enter a user id or @username",
     }
 
     strings_ru = {
+        "no_command": "🚫 <b>Команда </b><code>{}</code><b> не найдена!</b>",
+        "permissions": "🔐 <b>Здесь можно настроить права для </b><code>{}{}</code>",
+        "close_menu": "🙈 Закрыть меню",
+        "global": "🔐 <b>Здесь настраивается общая маска. Если право выключено здесь, оно выключено везде!</b>",
+        "owner_list": "🤴 <b>Пользователи в группе </b><code>owner</code><b>:</b>\n\n{}",
+        "sudo_list": "🤵‍♀️ <b>Пользователи в группе </b><code>sudo</code><b>:</b>\n\n{}",
+        "support_list": "🙋‍♂️ <b>Пользователи в группе </b><code>support</code><b>:</b>\n\n{}",
+        "no_owner": "🤴 <b>В группе </b><code>owner</code><b> нет пользователей</b>",
+        "no_sudo": "🤵‍♀️ <b>В группе </b><code>sudo</code><b> нет пользователей</b>",
+        "no_support": "🙋‍♂️ <b>В группе </b><code>support</code><b> нет пользователей</b>",
+        "owner_added": '🤴 <b><a href="tg://user?id={}">{}</a> добавлен в группу </b><code>owner</code>',
+        "sudo_added": '🤵‍♀️ <b><a href="tg://user?id={}">{}</a> добавлен в группу </b><code>sudo</code>',
+        "support_added": '🙋‍♂️ <b><a href="tg://user?id={}">{}</a> добавлен в группу </b><code>support</code>',
+        "owner_removed": '🤴 <b><a href="tg://user?id={}">{}</a> убран из группы </b><code>owner</code>',
+        "sudo_removed": '🤵‍♀️ <b><a href="tg://user?id={}">{}</a> убран из группы </b><code>sudo</code>',
+        "support_removed": '🙋‍♂️ <b><a href="tg://user?id={}">{}</a> убран из группы </b><code>support</code>',
+        "no_user": "🚫 <b>Укажите пользователя</b>",
+        "not_a_user": "🚫 <b>Указанный объект — не пользователь</b>",
+        "warning": (
+            '⚠️ <b>Подтвердите, что хотите добавить <a href="tg://user?id={}">{}</a> '
+            "в группу </b><code>{}</code><b>!\n"
+            "Это может раскрыть личные данные и дать этому пользователю "
+            "полный или частичный доступ к юзерботу</b>"
+        ),
+        "cancel": "🚫 Отмена",
+        "confirm": "👑 Подтвердить",
+        "self": "🚫 <b>Нельзя повысить или понизить самого себя!</b>",
+        "perm_set": "Права сохранены!",
+        "mask_set": "Общая маска сохранена!",
         "owner": "🤴 Владелец",
         "sudo": "🤵 Sudo",
         "support": "💁‍♂️ Поддержка",
@@ -138,7 +168,7 @@ class GeekSecurityMod(loader.Module):
         "p_self": "Нельзя добавить или убрать себя",
         "p_global": "Разрешено глобально",
         "p_global_note": "Общая маска, как в .security: выключенная здесь группа не может выполнять никакие команды",
-        "p_owner_mask": "Владельца выключить нельзя: вы потеряете доступ ко всем командам",
+        "p_owner_mask": "Владельца выключить нельзя: вы потеряете доступ к своим командам",
         "p_user_not_found": "Не удалось найти {}",
         "p_not_user": "{} — не пользователь",
         "p_user_empty": "Введите ID пользователя или @username",
@@ -154,16 +184,23 @@ class GeekSecurityMod(loader.Module):
         me = (await self._client.get_me(True)).user_id
         sections = []
 
-        for group in ("owner", "sudo", "support"):
+        groups = {
+            group: sorted(set(self._db.get(security.__name__, group, [])) - {me}, key=str)
+            for group in ("owner", "sudo", "support")
+        }
+        everyone = [me] + [user for users in groups.values() for user in users]
+        names = dict(zip(everyone, await ui.names_of(self._client, everyone)))
+
+        for group, users in groups.items():
             items = []
             if group == "owner":
-                items.append(ui.item("owner:me", await ui.name_of(self._client, me), s("p_you")))
+                items.append(ui.item("owner:me", names[me], s("p_you")))
 
-            for user in sorted(set(self._db.get(security.__name__, group, [])) - {me}, key=str):
+            for user in users:
                 items.append(
                     ui.item(
                         f"{group}:{user}",
-                        await ui.name_of(self._client, user),
+                        names[user],
                         str(user),
                         s("p_remove"),
                         functools.partial(self._p_remove, group, user),
@@ -228,13 +265,21 @@ class GeekSecurityMod(loader.Module):
         self._db.set(security.__name__, group, list(set(self._db.get(security.__name__, group, [])) - {user}))
         self._p_reload()
 
-    def _p_mask(self, group: str, allowed: bool) -> None:
+    def _switch_bit(self, mask: int, group: str, allowed: bool) -> int:
+        """`mask` with the bit of `group` set or cleared. Shared by the page and
+        the .security buttons: OWNER can't be masked off (raises ui.UIError)"""
         if group == "owner" and not allowed:
             raise ui.UIError(self.strings("p_owner_mask"))
 
-        mask = self._db.get(security.__name__, "bounding_mask", DEFAULT_PERMISSIONS)
         bit = security.BITMAP[group.upper()]
-        self._db.set(security.__name__, "bounding_mask", mask | bit if allowed else mask & ~bit)
+        return mask | bit if allowed else mask & ~bit
+
+    def _set_global_bit(self, group: str, allowed: bool) -> None:
+        mask = self._db.get(security.__name__, "bounding_mask", DEFAULT_PERMISSIONS)
+        self._db.set(security.__name__, "bounding_mask", self._switch_bit(mask, group, allowed))
+
+    def _p_mask(self, group: str, allowed: bool) -> None:
+        self._set_global_bit(group, allowed)
 
     def get(self, *args) -> dict:
         return self._db.get(self.strings["name"], *args)
@@ -250,29 +295,22 @@ class GeekSecurityMod(loader.Module):
         )
 
         self._me = (await client.get_me()).id
-        self._is_geek = hasattr(self, "inline")
 
     async def inline__switch_perm(
         self, call: aiogram.types.CallbackQuery, command: str, group: str, level: bool
     ) -> None:
         cmd = self.allmodules.commands[command]
-        mask = self._db.get(security.__name__, "masks", {}).get(
-            f"{cmd.__module__}.{cmd.__name__}",
-            getattr(cmd, "security", security.DEFAULT_PERMISSIONS),
-        )
-
-        bit = security.BITMAP[group.upper()]
-
-        if level:
-            mask |= bit
-        else:
-            mask &= ~bit
+        key = f"{cmd.__module__}.{cmd.__name__}"
+        try:
+            mask = self._switch_bit(self._command_mask(cmd), group, level)
+        except ui.UIError as e:
+            return await call.answer(str(e), show_alert=True)
 
         masks = self._db.get(security.__name__, "masks", {})
-        masks[f"{cmd.__module__}.{cmd.__name__}"] = mask
+        masks[key] = mask
         self._db.set(security.__name__, "masks", masks)
 
-        await call.answer("Security value set!")
+        await call.answer(self.strings("perm_set"))
         await call.edit(
             self.strings("permissions").format(self.prefix, command),
             reply_markup=self._build_markup(cmd),
@@ -281,17 +319,12 @@ class GeekSecurityMod(loader.Module):
     async def inline__switch_perm_bm(
         self, call: aiogram.types.CallbackQuery, group: str, level: bool
     ) -> None:
-        mask = self._db.get(security.__name__, "bounding_mask", DEFAULT_PERMISSIONS)
-        bit = security.BITMAP[group.upper()]
+        try:
+            self._set_global_bit(group, level)
+        except ui.UIError as e:
+            return await call.answer(str(e), show_alert=True)
 
-        if level:
-            mask |= bit
-        else:
-            mask &= ~bit
-
-        self._db.set(security.__name__, "bounding_mask", mask)
-
-        await call.answer("Bounding mask value set!")
+        await call.answer(self.strings("mask_set"))
         await call.edit(
             self.strings("global"), reply_markup=self._build_markup_global()
         )
@@ -353,15 +386,17 @@ class GeekSecurityMod(loader.Module):
             "pm": bool(perms & PM),
         }
 
-    def _get_current_perms(self, command: FunctionType) -> dict:
-        config = self._db.get(security.__name__, "masks", {}).get(
+    def _command_mask(self, command: FunctionType) -> int:
+        """Stored mask of a command, or its decorator's, or the default one"""
+        return self._db.get(security.__name__, "masks", {}).get(
             f"{command.__module__}.{command.__name__}",
             getattr(
                 command, "security", self._client.dispatcher.security._default
             ),  # skipcq: PYL-W0212
         )
 
-        return self._perms_map(config)
+    def _get_current_perms(self, command: FunctionType) -> dict:
+        return self._perms_map(self._command_mask(command))
 
     @loader.owner
     async def securitycmd(self, message: Message) -> None:
@@ -409,6 +444,10 @@ class GeekSecurityMod(loader.Module):
                 pass
 
         if user is None:
+            if reply is None or reply.sender_id is None:
+                await utils.answer(message, self.strings("no_user"))
+                return
+
             user = await self._client.get_entity(reply.sender_id)
 
         if not isinstance(user, (User, PeerUser)):
@@ -436,7 +475,7 @@ class GeekSecurityMod(loader.Module):
         if isinstance(user, int):
             user = await self._client.get_entity(user)
 
-        if self._is_geek and not confirmed:
+        if not confirmed:
             await self.inline.form(
                 self.strings("warning").format(
                     user.id, utils.escape_html(get_display_name(user)), group
@@ -470,9 +509,6 @@ class GeekSecurityMod(loader.Module):
             utils.escape_html(get_display_name(user)),
         )
 
-        if not self._is_geek:
-            m += f"\n\n{self.strings('restart')}"
-
         if isinstance(message, Message):
             await utils.answer(
                 message,
@@ -496,9 +532,6 @@ class GeekSecurityMod(loader.Module):
             user.id,
             utils.escape_html(get_display_name(user)),
         )
-
-        if not self._is_geek:
-            m += f"\n\n{self.strings('restart')}"
 
         await utils.answer(message, m)
 

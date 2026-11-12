@@ -170,13 +170,6 @@ class TestMod(loader.Module):
 
             return
 
-        logs = "\n\n".join(
-            [
-                ("\n".join(handler.dumps(lvl)))
-                for handler in logging.getLogger().handlers
-            ]
-        ).encode("utf-16")
-
         named_lvl = (
             lvl
             if lvl not in logging._levelToName
@@ -220,6 +213,14 @@ class TestMod(loader.Module):
                 )
 
             return
+
+        # Built only once the confidentiality check has passed
+        logs = "\n\n".join(
+            [
+                ("\n".join(handler.dumps(lvl)))
+                for handler in logging.getLogger().handlers
+            ]
+        ).encode("utf-16")
 
         if len(logs) <= 2:
             if isinstance(message, Message):

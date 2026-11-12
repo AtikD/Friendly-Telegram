@@ -17,7 +17,6 @@
 #    Modded by GeekTG Team
 
 import functools
-import os
 
 import telethon
 from telethon.tl.types import Message
@@ -49,34 +48,18 @@ class CoreMod(loader.Module):
         "no_command": "🚫 <b>Command</b> <code>{}</code> <b>does not exist</b>",
         "alias_args": "🚫 <b>You must provide a command and the alias for it</b>",
         "delalias_args": "🚫 <b>You must provide the alias name</b>",
-        "alias_removed": "✅ <b>Alias</b> <code>{}</code> <b>removed.",
+        "alias_removed": "✅ <b>Alias</b> <code>{}</code> <b>removed.</b>",
         "no_alias": "<b>🚫 Alias</b> <code>{}</code> <b>does not exist</b>",
         "no_pack": "<b>❓ What translation pack should be added?</b>",
-        "bad_pack": "<b>✅ Invalid translation pack specified</b>",
+        "bad_pack": "<b>🚫 Invalid translation pack specified</b>",
         "trnsl_saved": "<b>✅ Translation pack added</b>",
         "packs_cleared": "<b>✅ Translations cleared</b>",
         "lang_set": "<b>✅ Language changed</b>",
         "db_cleared": "<b>✅ Database cleared</b>",
+        "who_user": "❓ <b>Specify a user: id or reply to their message</b>",
         "geek": (
             "🕶 <b>Congrats! You are Geek!</b>\n\n"
-            "<b>GeekTG version: {}.{}.{}</b>\n"
-            "<b>Branch: master</b>"
-        ),
-        "geek_beta": (
-            "🕶 <b>Congrats! You are Geek!</b>\n\n"
-            "<b>GeekTG version: {}.{}.{}beta</b>\n"
-            "<b>Branch: beta</b>\n\n"
-            "<i>🔮 You're using the unstable branch (<b>beta</b>). "
-            "You receive fresh but untested updates. "
-            "Report any bugs to @chat_ftg or @hikari_chat</i>"
-        ),
-        "geek_alpha": (
-            "🕶 <b>Congrats! You are Geek!</b>\n\n"
-            "<b>GeekTG version: {}.{}.{}alpha</b>\n"
-            "<b>Branch: alpha</b>\n\n"
-            "<i>🔮 You're using <b><u>very</u></b> unstable branch (<b>alpha</b>). "
-            "You receive fresh but untested updates. "
-            "You <b><u>can't ask for help, only report bugs</u></b></i>"
+            "<b>GeekTG version: {}.{}.{}</b>"
         ),
     }
 
@@ -132,6 +115,28 @@ class CoreMod(loader.Module):
     )
 
     strings_ru = {
+        "too_many_args": "🚫 <b>Слишком много аргументов</b>",
+        "blacklisted": "✅ <b>Юзербот выключен в чате {}</b>",
+        "unblacklisted": "✅ <b>Юзербот снова работает в чате {}</b>",
+        "user_blacklisted": "✅ <b>Пользователю {} запрещены команды юзербота</b>",
+        "user_unblacklisted": "✅ <b>Пользователю {} снова разрешены команды юзербота</b>",
+        "alias_created": "✅ <b>Алиас создан. Используйте его так:</b> <code>{}</code>",
+        "aliases": "<b>Алиасы:</b>\n",
+        "no_command": "🚫 <b>Команды</b> <code>{}</code> <b>не существует</b>",
+        "alias_args": "🚫 <b>Укажите команду и алиас для неё</b>",
+        "delalias_args": "🚫 <b>Укажите имя алиаса</b>",
+        "alias_removed": "✅ <b>Алиас</b> <code>{}</code> <b>удалён.</b>",
+        "no_alias": "<b>🚫 Алиаса</b> <code>{}</code> <b>не существует</b>",
+        "no_pack": "<b>❓ Какой языковой пакет добавить?</b>",
+        "bad_pack": "<b>🚫 Неверный языковой пакет</b>",
+        "trnsl_saved": "<b>✅ Языковой пакет добавлен</b>",
+        "packs_cleared": "<b>✅ Переводы удалены</b>",
+        "db_cleared": "<b>✅ База данных очищена</b>",
+        "who_user": "❓ <b>Укажите пользователя: ID или ответом на его сообщение</b>",
+        "geek": (
+            "🕶 <b>Поздравляем! Вы — Geek!</b>\n\n"
+            "<b>Версия GeekTG: {}.{}.{}</b>"
+        ),
         "what_prefix": "❓ <b>Какой префикс поставить?</b>",
         "prefix_incorrect": "🚫 <b>Префикс должен быть одним символом</b>",
         "prefix_set": (
@@ -226,9 +231,9 @@ class CoreMod(loader.Module):
             ),
             ui.section(
                 *[
-                    ui.item(f"user:{user}", await ui.name_of(self._client, user), str(user), s("p_unblock"),
+                    ui.item(f"user:{user}", name, str(user), s("p_unblock"),
                             functools.partial(self._p_set_list, "blacklist_users", user, False))
-                    for user in users
+                    for user, name in zip(users, await ui.names_of(self._client, users))
                 ],
                 ui.input("user_add", s("p_user_new"), "", self._p_block_user, placeholder=s("p_user_ph"), submit=s("p_block")),
                 title=s("p_users"),
@@ -277,6 +282,8 @@ class CoreMod(loader.Module):
         self._db.set(__name__, "aliases", current)
 
     def _p_set_list(self, key: str, value, add: bool) -> None:
+        """Add `value` to or remove it from a list in `friendly-telegram.main`
+        without duplicates. Shared by the page and the (un)blacklist commands"""
         current = set(self._db.get(main.__name__, key, []))
         if add:
             current.add(value)
@@ -316,7 +323,7 @@ class CoreMod(loader.Module):
         if not isinstance(pack, telethon.tl.types.Channel) or pack.megagroup:
             raise ui.UIError(self.strings("p_pack_bad"))
 
-        packs = self._db.get(main.__name__, "langpacks", [])
+        packs = list(self._db.get(main.__name__, "langpacks", []))
         if pack.id not in packs:
             self._db.set(main.__name__, "langpacks", packs + [pack.id])
         return self.strings("p_pack_added")
@@ -333,12 +340,13 @@ class CoreMod(loader.Module):
         self._db = db
         self._client = client
 
-    async def blacklistcommon(self, message: Message) -> None:
+    async def blacklistcommon(self, message: Message):
+        """Chat id or "<chat id>.<module>" from the args, None after an error reply"""
         args = utils.get_args(message)
 
         if len(args) > 2:
             await utils.answer(message, self.strings("too_many_args", message))
-            return
+            return None
 
         chatid = None
         module = None
@@ -360,73 +368,54 @@ class CoreMod(loader.Module):
 
     async def ftgvercmd(self, message: Message) -> None:
         """Get GeekTG version"""
-        ver = getattr(main, "__version__", False)
-
-        branch = os.popen(
-            "git rev-parse --abbrev-ref HEAD"
-        ).read()  # skipcq: BAN-B605, BAN-B607
-
-        if "beta" in branch:
-            await utils.answer(message, self.strings("geek_beta").format(*ver))
-        elif "alpha" in branch:
-            await utils.answer(message, self.strings("geek_alpha").format(*ver))
-        else:
-            await utils.answer(message, self.strings("geek").format(*ver))
+        await utils.answer(message, self.strings("geek").format(*main.__version__))
 
     async def blacklistcmd(self, message: Message) -> None:
         """.blacklist [id]
         Blacklist the bot from operating somewhere"""
         chatid = await self.blacklistcommon(message)
+        if chatid is None:
+            return
 
-        self._db.set(
-            main.__name__,
-            "blacklist_chats",
-            self._db.get(main.__name__, "blacklist_chats", []) + [chatid],
-        )
-
+        self._p_set_list("blacklist_chats", chatid, True)
         await utils.answer(message, self.strings("blacklisted", message).format(chatid))
 
     async def unblacklistcmd(self, message: Message) -> None:
         """.unblacklist [id]
         Unblacklist the bot from operating somewhere"""
         chatid = await self.blacklistcommon(message)
+        if chatid is None:
+            return
 
-        self._db.set(
-            main.__name__,
-            "blacklist_chats",
-            list(set(self._db.get(main.__name__, "blacklist_chats", [])) - {chatid}),
-        )
-
+        self._p_set_list("blacklist_chats", chatid, False)
         await utils.answer(
             message, self.strings("unblacklisted", message).format(chatid)
         )
 
-    async def getuser(self, message: Message) -> None:
+    async def getuser(self, message: Message):
+        """User id from the args, the reply or the PM, None after an error reply"""
         try:
             return int(utils.get_args(message)[0])
         except (ValueError, IndexError):
             reply = await message.get_reply_message()
 
-            if reply:
-                return (await message.get_reply_message()).sender_id
+            if reply and reply.sender_id is not None:
+                return reply.sender_id
 
             if message.is_private:
                 return message.to_id.user_id
 
-            await utils.answer(message, self.strings("who_to_unblacklist", message))
-            return
+            await utils.answer(message, self.strings("who_user", message))
+            return None
 
     async def blacklistusercmd(self, message: Message) -> None:
         """.blacklistuser [id]
         Prevent this user from running any commands"""
         user = await self.getuser(message)
+        if user is None:
+            return
 
-        self._db.set(
-            main.__name__,
-            "blacklist_users",
-            self._db.get(main.__name__, "blacklist_users", []) + [user],
-        )
-
+        self._p_set_list("blacklist_users", user, True)
         await utils.answer(
             message, self.strings("user_blacklisted", message).format(user)
         )
@@ -435,13 +424,10 @@ class CoreMod(loader.Module):
         """.unblacklistuser [id]
         Allow this user to run permitted commands"""
         user = await self.getuser(message)
+        if user is None:
+            return
 
-        self._db.set(
-            main.__name__,
-            "blacklist_users",
-            list(set(self._db.get(main.__name__, "blacklist_users", [])) - {user}),
-        )
-
+        self._p_set_list("blacklist_users", user, False)
         await utils.answer(
             message, self.strings("user_unblacklisted", message).format(user)
         )
@@ -493,7 +479,7 @@ class CoreMod(loader.Module):
 
         if ret:
             self._db.set(
-                __name__, "aliases", {**self._db.get(__name__, "aliases"), alias: cmd}
+                __name__, "aliases", {**(self._db.get(__name__, "aliases") or {}), alias: cmd}
             )
             await utils.answer(
                 message,
@@ -541,24 +527,13 @@ class CoreMod(loader.Module):
             await utils.answer(message, self.strings("no_pack", message))
             return
 
-        pack = args[0]
-        if str(pack).isdigit():
-            pack = int(pack)
-
         try:
-            pack = await self._client.get_entity(pack)
-        except ValueError:
+            await self._p_add_pack(args[0])  # same checks and storage as the page
+        except ui.UIError:
             await utils.answer(message, self.strings("bad_pack", message))
             return
 
-        if isinstance(pack, telethon.tl.types.Channel) and not pack.megagroup:
-            self._db.setdefault(main.__name__, {}).setdefault("langpacks", []).append(
-                pack.id
-            )
-            self._db.save()
-            await utils.answer(message, self.strings("trnsl_saved", message))
-        else:
-            await utils.answer(message, self.strings("bad_pack", message))
+        await utils.answer(message, self.strings("trnsl_saved", message))
 
     async def cleartrnslcmd(self, message: Message) -> None:
         """Remove all translation packs"""

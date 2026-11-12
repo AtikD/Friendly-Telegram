@@ -10,8 +10,10 @@
 
 from .. import loader, main, utils
 from ..miniapp import ui
+import asyncio
 import html
 import logging
+import os
 import re
 import time
 import git
@@ -30,6 +32,7 @@ from ..inline import GeekInlineQuery, rand
 
 START_TIME = time.time()
 REFRESH_DATA = "geekinfo:start:refresh"
+GIT_TTL = 10 * 60  # seconds the version and update status of the card are cached
 
 logger = logging.getLogger(__name__)
 
@@ -111,9 +114,9 @@ class GeekInfoMod(loader.Module):
 
     miniapp_icon = "🕶"
 
-    def miniapp_page(self) -> list:
+    async def miniapp_page(self) -> list:
         # Telegram HTML as plain text: the panel shows modules' text as is
-        preview = html.unescape(re.sub(r"<[^>]+>", "", self.build_message()))
+        preview = html.unescape(re.sub(r"<[^>]+>", "", await self._fresh_message()))
         return [
             ui.section(
                 ui.text(preview),
@@ -124,12 +127,13 @@ class GeekInfoMod(loader.Module):
         ]
 
     async def _p_send(self) -> str:
+        text = await self._fresh_message()
         try:
-            await self._client.send_file("me", self.config["photo_url"], caption=self.build_message(), parse_mode="html")
+            await self._client.send_file("me", self.config["photo_url"], caption=text, parse_mode="html")
         except Exception:
             # Photo url may be unavailable: the card is still useful as text
             logger.debug("Can't send .info card with photo", exc_info=True)
-            await self._client.send_message("me", self.build_message(), parse_mode="html")
+            await self._client.send_message("me", text, parse_mode="html")
         return self.strings("p_sent")
 
     def get(self, *args) -> dict:
@@ -144,6 +148,9 @@ class GeekInfoMod(loader.Module):
         self._me = await client.get_me()
 
     def __init__(self):
+        self._git = ("", "", "")
+        self._git_at = float("-inf")
+        self._git_lock = asyncio.Lock()
         self.config = loader.ModuleConfig(
             "custom_message",
             "",  # empty: default message; a string, so the panel shows a text field
@@ -156,17 +163,38 @@ class GeekInfoMod(loader.Module):
             lambda: self.strings("_photo_url_doc"),
         )
 
-    def build_message(self):
-        """
-        Build custom message
-        """
+    @staticmethod
+    def _read_git() -> tuple:
+        """Blocking: commit, its link and the update status key ("" if unknown)"""
         try:
-            repo = git.Repo()
+            # Same repo as `utils.get_git_info`, not the current working directory
+            repo = git.Repo(os.path.dirname(utils.get_base_dir()))
             diff = repo.git.log(["HEAD..origin", "--oneline"])
-            upd = self.strings("update_required" if diff else "up_to_date")
+            upd = "update_required" if diff else "up_to_date"
         except Exception:
             upd = ""
         ver, gitlink = utils.get_git_info()
+        return ver, gitlink, upd
+
+    async def _refresh_git(self, force: bool = False) -> None:
+        """Re-read git off the event loop when the cached state is older than GIT_TTL"""
+        async with self._git_lock:
+            if not force and time.monotonic() - self._git_at < GIT_TTL:
+                return
+            self._git = await utils.run_sync(self._read_git)
+            self._git_at = time.monotonic()
+
+    async def _fresh_message(self, force: bool = False) -> str:
+        """`build_message` with fresh (cached) git info"""
+        await self._refresh_git(force)
+        return self.build_message()
+
+    def build_message(self):
+        """
+        Build custom message from the cached git info (see `_fresh_message`)
+        """
+        ver, gitlink, upd = self._git
+        upd = self.strings(upd) if upd else ""
         try:
             return (
                 self.config["custom_message"]
@@ -201,7 +229,7 @@ class GeekInfoMod(loader.Module):
                     photo_url=self.config["photo_url"],
                     title="Send userbot info",
                     description="ℹ This will not compromise any sensitive data",
-                    caption=self.build_message(),
+                    caption=await self._fresh_message(),
                     parse_mode="HTML",
                     thumbnail_url=f"{utils.REPO_URL}/raw/master/friendly-telegram/bot_avatar.png",
                     reply_markup=self.inline._generate_markup(
@@ -218,7 +246,7 @@ class GeekInfoMod(loader.Module):
         """
         return await self.inline.form(
             message=message,
-            text=self.build_message(),
+            text=await self._fresh_message(),
             reply_markup=self.config["custom_buttons"],
             photo=self.config["photo_url"],
         )
@@ -243,9 +271,9 @@ class GeekInfoMod(loader.Module):
         # so without username the owner is only linked in the text
         return f"https://t.me/{username}" if username else None
 
-    def _start_menu(self, owner: bool):
+    async def _start_menu(self, owner: bool, refresh: bool = False):
         """Text and keyboard of the menu, `owner` adds private info and controls"""
-        text = self.build_message()
+        text = await self._fresh_message(force=refresh)
         rows = []
 
         if owner:
@@ -299,7 +327,7 @@ class GeekInfoMod(loader.Module):
         if message.date.timestamp() < self.inline.started_at:
             return  # Sent before polling, e.g. the userbot's own /start on startup
 
-        text, markup = self._start_menu(message.from_user.id in self.inline._owners())
+        text, markup = await self._start_menu(message.from_user.id in self.inline._owners())
 
         try:
             await message.answer_photo(
@@ -318,7 +346,7 @@ class GeekInfoMod(loader.Module):
         if not isinstance(call.message, AiogramMessage):
             return await call.answer()  # Message is too old to be edited
 
-        text, markup = self._start_menu(True)
+        text, markup = await self._start_menu(True, refresh=True)
 
         try:
             if call.message.photo:

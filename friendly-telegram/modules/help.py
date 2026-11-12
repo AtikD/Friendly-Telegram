@@ -10,7 +10,8 @@
 
 import functools
 import inspect
-from .. import loader, utils, main, security
+from .. import loader, utils, main
+from ..inline import handler_doc
 from ..miniapp import ui
 from telethon.tl.functions.channels import JoinChannelRequest
 import logging
@@ -34,19 +35,25 @@ class HelpMod(loader.Module):
         "mod_tmpl": "\n{} <code>{}</code>",
         "first_cmd_tmpl": ": ( {}",
         "cmd_tmpl": " | {}",
-        "args": "🚫 <b>Args are incorrect</b>",
-        "set_cat": "ℹ️ <b>{} placed in category {}</b>",
         "no_mod": "🚫 <b>Specify module to hide</b>",
         "hidden_shown": "👓 <b>{} modules hidden, {} module shown:</b>\n{}\n{}",
         "ihandler": "\n🎹 <code>{}</code> 👉🏻 ",
         "undoc_ihandler": "🦥 No docs",
         "joined": "👩‍💼 <b>Joined the</b> <a href='https://t.me/GeekTGChat'>support chat</a>",
-        "join": "👩‍💼 <b>Join the</b> <a href='https://t.me/GeekTGChat'>support chat</a>",
+        "partial_access": "<i>You have permissions to execute only these commands</i>",
         "p_shown": "Shown in .help",
         "p_shown_note": "A hidden module still works, it is only left out of the list, like .helphide",
     }
 
     strings_ru = {
+        "bad_module": "<b>🚫 <b>Модуль</b> <code>{}</code> <b>не найден</b>",
+        "undoc_cmd": "🦥 Нет описания",
+        "all_header": "👓 <b>Доступно модулей: {}, скрыто: {}</b>",
+        "no_mod": "🚫 <b>Укажите модуль, который нужно скрыть</b>",
+        "hidden_shown": "👓 <b>Скрыто модулей: {}, показано: {}</b>\n{}\n{}",
+        "undoc_ihandler": "🦥 Нет описания",
+        "joined": "👩‍💼 <b>Вступил в</b> <a href='https://t.me/GeekTGChat'>чат поддержки</a>",
+        "partial_access": "<i>Вам доступны только эти команды</i>",
         "p_shown": "Показывать в .help",
         "p_shown_note": "Скрытый модуль продолжает работать, его просто нет в списке, как в .helphide",
     }
@@ -191,15 +198,7 @@ class HelpMod(loader.Module):
                     )
 
                     if fun.__doc__:
-                        reply += utils.escape_html(
-                            "\n".join(
-                                [
-                                    line.strip()
-                                    for line in inspect.getdoc(fun).splitlines()
-                                    if not line.strip().startswith("@")
-                                ]
-                            )
-                        )
+                        reply += utils.escape_html(handler_doc(fun))
                     else:
                         reply += self.strings("undoc_ihandler", message)
 
@@ -227,20 +226,15 @@ class HelpMod(loader.Module):
             if hasattr(i, "strings") and "name" in i.strings
         ]
 
-        hidden = list(filter(lambda module: module in mods, self.get("hide", [])))
-        self.set("hide", hidden)
+        stored_hidden = self.get("hide", [])
+        hidden = [module for module in stored_hidden if module in mods]
+        if hidden != stored_hidden:
+            self.set("hide", hidden)
 
         reply = self.strings("all_header").format(
             count, len(hidden) if not force else 0
         )
         shown_warn = False
-        cats = {}
-
-        for mod_name, cat in self._db.get("Help", "cats", {}).items():
-            if cat not in cats:
-                cats[cat] = []
-
-            cats[cat].append(mod_name)
 
         plain_ = []
         core_ = []
@@ -251,7 +245,7 @@ class HelpMod(loader.Module):
                 logger.error(f"Module {mod.__class__.__name__} is not inited yet")
                 continue
 
-            if mod.strings["name"] in self.get("hide", []) and not force:
+            if mod.strings["name"] in hidden and not force:
                 continue
 
             tmp = ""
@@ -267,12 +261,6 @@ class HelpMod(loader.Module):
                 or hasattr(mod, "inline_handlers")
                 and mod.inline_handlers
             )
-
-            for cmd_ in mod.commands.values():
-                try:
-                    "self.inline.form(" in inspect.getsource(cmd_.__code__)
-                except Exception:
-                    pass
 
             core = mod.__origin__ == "<file>"
 
@@ -322,10 +310,7 @@ class HelpMod(loader.Module):
                 else:
                     plain_ += [tmp]
             elif not shown_warn and (mod.commands or mod.inline_handlers):
-                reply = (
-                    "<i>You have permissions to execute only this commands</i>\n"
-                    + reply
-                )
+                reply = self.strings("partial_access", message) + "\n" + reply
                 shown_warn = True
 
         plain_.sort(key=lambda x: x.split()[1])
@@ -338,36 +323,21 @@ class HelpMod(loader.Module):
 
     async def supportcmd(self, message):
         """Joins the support GeekTG chat"""
-        if await self.allmodules.check_security(
-            message, security.OWNER | security.SUDO
-        ):
-            await self._client(JoinChannelRequest("https://t.me/GeekTGChat"))
+        # Undecorated, so the dispatcher already limits it to OWNER|SUDO
+        await self._client(JoinChannelRequest("https://t.me/GeekTGChat"))
 
-            try:
-                await self.inline.form(
-                    self.strings("joined", message),
-                    reply_markup=[
-                        [{"text": "👩‍💼 Chat", "url": "https://t.me/GeekTGChat"}]
-                    ],
-                    ttl=10,
-                    message=message,
-                )
-            except Exception:
-                await utils.answer(message, self.strings("joined", message))
-        else:
-            try:
-                await self.inline.form(
-                    self.strings("join", message),
-                    reply_markup=[
-                        [{"text": "👩‍💼 Chat", "url": "https://t.me/GeekTGChat"}]
-                    ],
-                    ttl=10,
-                    message=message,
-                )
-            except Exception:
-                await utils.answer(message, self.strings("join", message))
+        try:
+            await self.inline.form(
+                self.strings("joined", message),
+                reply_markup=[
+                    [{"text": "👩‍💼 Chat", "url": "https://t.me/GeekTGChat"}]
+                ],
+                ttl=10,
+                message=message,
+            )
+        except Exception:
+            await utils.answer(message, self.strings("joined", message))
 
     async def client_ready(self, client, db) -> None:
         self._client = client
-        self.is_bot = await client.is_bot()
         self._db = db

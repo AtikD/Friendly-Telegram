@@ -27,7 +27,7 @@ class BackuperMod(loader.Module):
         "db_restored": "🔄 <b>Database updated, restarting...</b>",
         "modules_backup": "🗃 <b>Backup mods ({})</b>",
         "notes_backup": "🗃 <b>Backup notes ({})</b>",
-        "mods_restored": "✅ <b>Modes restored, restarting</b>",
+        "mods_restored": "✅ <b>Mods restored, restarting</b>",
         "notes_restored": "✅ <b>Notes restored</b>",
         "p_title": "Back up to Saved Messages",
         "p_db": "Database",
@@ -40,6 +40,10 @@ class BackuperMod(loader.Module):
 
     strings_ru = {
         "backup_caption": "☝️ <b>Это резервная копия базы. Никому её не отдавайте, в ней личные данные.</b>",
+        "reply_to_file": "🚫 <b>Ответьте на файл .{}</b>",
+        "db_restored": "🔄 <b>База обновлена, перезапускаюсь...</b>",
+        "mods_restored": "✅ <b>Модули восстановлены, перезапускаюсь</b>",
+        "notes_restored": "✅ <b>Заметки восстановлены</b>",
         "modules_backup": "🗃 <b>Копия списка модулей ({})</b>",
         "notes_backup": "🗃 <b>Копия заметок ({})</b>",
         "p_title": "Копия в «Избранное»",
@@ -67,24 +71,26 @@ class BackuperMod(loader.Module):
             )
         ]
 
-    async def _p_send(self, data, extension: str, caption: str) -> str:
+    async def _p_send(self, data, extension: str, caption: str, chat="me") -> str:
+        """Send `data` as a JSON backup file. Shared by the page and the commands"""
         file = io.BytesIO(json.dumps(data).encode("utf-8"))
         file.name = f"ftg-{extension}-backup-{datetime.now().strftime('%d-%m-%Y-%H-%M')}.{extension}"
-        await self._client.send_file("me", file, caption=caption)
+        await self._client.send_file(chat, file, caption=caption)
         return self.strings("p_sent")
 
     async def _p_backup_db(self) -> str:
+        # Always to Saved Messages: it holds the bot token
         return await self._p_send(self._db, "db", self.strings("backup_caption"))
 
-    async def _p_backup_mods(self) -> str:
+    async def _p_backup_mods(self, chat="me") -> str:
         loaded = self._db.get("friendly-telegram.modules.loader", "loaded_modules", [])
         return await self._p_send(
-            {"loaded": loaded, "unloaded": []}, "mods", self.strings("modules_backup").format(len(loaded))
+            {"loaded": loaded, "unloaded": []}, "mods", self.strings("modules_backup").format(len(loaded)), chat
         )
 
-    async def _p_backup_notes(self) -> str:
+    async def _p_backup_notes(self, chat="me") -> str:
         notes = self._db.get("friendly-telegram.modules.notes", "notes", [])
-        return await self._p_send(notes, "notes", self.strings("notes_backup").format(len(notes)))
+        return await self._p_send(notes, "notes", self.strings("notes_backup").format(len(notes)), chat)
 
     async def client_ready(self, client, db):
         self._db = db
@@ -95,9 +101,7 @@ class BackuperMod(loader.Module):
     @loader.owner
     async def backupdbcmd(self, message: Message) -> None:
         """Create database backup [will be sent in pm]"""
-        txt = io.BytesIO(json.dumps(self._db).encode("utf-8"))
-        txt.name = f"ftg-db-backup-{datetime.now().strftime('%d-%m-%Y-%H-%M')}.db"
-        await self._client.send_file("me", txt, caption=self.strings("backup_caption"))
+        await self._p_backup_db()
         await message.delete()
 
     @loader.owner
@@ -123,27 +127,7 @@ class BackuperMod(loader.Module):
     @loader.owner
     async def backupmodscmd(self, message: Message) -> None:
         """Create backup of mods"""
-        data = json.dumps(
-            {
-                "loaded": self._db.get(
-                    "friendly-telegram.modules.loader", "loaded_modules", []
-                ),
-                "unloaded": [],
-            }
-        )
-        txt = io.BytesIO(data.encode("utf-8"))
-        txt.name = f"ftg-mods-{datetime.now().strftime('%d-%m-%Y-%H-%M')}.mods"
-        await self._client.send_file(
-            utils.get_chat_id(message),
-            txt,
-            caption=self.strings("modules_backup", message).format(
-                len(
-                    self._db.get(
-                        "friendly-telegram.modules.loader", "loaded_modules", []
-                    )
-                )
-            ),
-        )
+        await self._p_backup_mods(utils.get_chat_id(message))
         await message.delete()
 
     @loader.owner
@@ -174,16 +158,7 @@ class BackuperMod(loader.Module):
 
     async def backupnotescmd(self, message: Message) -> None:
         """Create the backup of notes"""
-        data = json.dumps(self._db.get("friendly-telegram.modules.notes", "notes", []))
-        txt = io.BytesIO(data.encode("utf-8"))
-        txt.name = f"ftg-notes-{datetime.now().strftime('%d-%m-%Y-%H-%M')}.notes"
-        await self._client.send_file(
-            utils.get_chat_id(message),
-            txt,
-            caption=self.strings("notes_backup", message).format(
-                len(self._db.get("friendly-telegram.modules.notes", "notes", []))
-            ),
-        )
+        await self._p_backup_notes(utils.get_chat_id(message))
         await message.delete()
 
     async def restorenotescmd(self, message: Message) -> None:
