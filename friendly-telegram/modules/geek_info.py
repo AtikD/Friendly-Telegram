@@ -10,9 +10,8 @@
 
 from .. import loader, main, utils
 import logging
-import aiogram
 import git
-from aiogram.types.input_message_content import InputTextMessageContent
+from aiogram.types import InlineQueryResultPhoto
 
 from telethon.utils import get_display_name
 from ..inline import GeekInlineQuery, rand
@@ -107,14 +106,14 @@ class GeekInfoMod(loader.Module):
 
         await query.answer(
             [
-                aiogram.types.inline_query_result.InlineQueryResultPhoto(
+                InlineQueryResultPhoto(
                     id=rand(20),
                     photo_url=self.config["photo_url"],
                     title="Send userbot info",
                     description="ℹ This will not compromise any sensitive data",
                     caption=self.build_message(),
-                    parse_mode="html",
-                    thumb_url="https://github.com/GeekTG/Friendly-Telegram/raw/master/friendly-telegram/bot_avatar.png",  # noqa: E501
+                    parse_mode="HTML",
+                    thumbnail_url=f"{utils.REPO_URL}/raw/master/friendly-telegram/bot_avatar.png",
                     reply_markup=self.inline._generate_markup(
                         self.config["custom_buttons"]
                     ),

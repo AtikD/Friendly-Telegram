@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 #    Friendly Telegram (telegram userbot)
 #    Copyright (C) 2018-2022 The Authors
@@ -18,222 +18,237 @@
 
 #    Modded by GeekTG Team
 
-if [ ! -n "$BASH" ]; then
-	echo "Non-bash shell detected, fixing..."
-	bash -c '. <('"$(command -v curl >/dev/null && echo 'curl -Ls' || echo 'wget -qO-')"' https://github.com/GeekTG/Friendly-Telegram/raw/master/install.sh) '"$*"
-	exit $?
+# Installs the userbot on a Linux VPS:
+#   system packages -> uv + cloudflared -> clone -> `uv sync` -> first login
+#   (console) -> systemd service
+#
+# Control panel is a Telegram Mini App in the userbot's inline bot. Its public
+# HTTPS url is given by Cloudflare quick tunnel (cloudflared), no domain and
+# no open ports are needed.
+#
+# Usage (as a regular user with sudo, recommended):
+#   bash <(curl -Ls https://github.com/AtikD/Friendly-Telegram/raw/master/install.sh)
+#
+# Options:
+#   --dir <path>   install directory (default: ~/Friendly-Telegram)
+#   --no-service   don't create systemd service
+#   any other arguments are passed to the userbot on the first run
+
+set -euo pipefail
+
+REPO_URL="https://github.com/AtikD/Friendly-Telegram"
+SERVICE="friendly-telegram"
+LOG="$(mktemp -t ftg-install.XXXXXX.log)"
+
+INSTALL_DIR=""
+CREATE_SERVICE="yes"
+FIRST_RUN_ARGS=()
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--dir) INSTALL_DIR="$2"; shift 2 ;;
+		--no-service) CREATE_SERVICE="no"; shift ;;
+		*) FIRST_RUN_ARGS+=("$1"); shift ;;
+	esac
+done
+
+info() { printf '\e[1;32m==>\e[0m %s\n' "$*"; }
+warn() { printf '\e[1;33m==>\e[0m %s\n' "$*"; }
+die() {
+	printf '\e[1;31m==>\e[0m %s\n' "$*" >&2
+	printf 'Log: %s\n' "$LOG" >&2
+	exit 1
+}
+# Run command quietly, keeping its output in the log
+quiet() { "$@" >>"$LOG" 2>&1; }
+
+[ "$(uname -s)" = "Linux" ] || die "Only Linux VPS is supported."
+
+# The userbot runs as the user who started installer (even via sudo), not as root
+RUN_USER="${SUDO_USER:-$(id -un)}"
+RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
+INSTALL_DIR="${INSTALL_DIR:-$RUN_HOME/Friendly-Telegram}"
+
+if [ "$(id -u)" -eq 0 ]; then
+	SUDO=""
+elif command -v sudo >/dev/null; then
+	SUDO="sudo"
+else
+	die "Run installer as root or install sudo."
 fi
 
-# Modified version of https://stackoverflow.com/a/3330834/5509575
-sp='/-\|'
-spin() {
-	printf '\b%.1s' "$sp"
-	sp=${sp#?}${sp%???}
-}
-endspin() {
-	printf '\r%s\n' "$@"
-}
-
-runin() {
-	# Runs the arguments and spins once per line of stdout (tee'd to logfile), also piping stderr to logfile
-	{ "$@" 2>>../ftg-install.log || return $?; } | while read -r line; do
-		spin
-		printf "%s\n" "$line" >>../ftg-install.log
-	done
-}
-
-runout() {
-	# Runs the arguments and spins once per line of stdout (tee'd to logfile), also piping stderr to logfile
-	{ "$@" 2>>ftg-install.log || return $?; } | while read -r line; do
-		spin
-		printf "%s\n" "$line" >>ftg-install.log
-	done
-}
-
-errorin() {
-	endspin "$@"
-	cat ../ftg-install.log
-}
-errorout() {
-	endspin "$@"
-	cat ftg-install.log
-}
-
-# Banner generated with following command:
-# pyfiglet -f smslant -w 50 friendly telegram | sed 's/\\/\\\\/g' | sed 's/"/\\"/g' | sed 's/`/\\`/g' | sed 's/^/printf "%s\\n" "/m;s/$/"/m'
-# Ugly, I know.
-
-banner() {
-	clear
-	clear
-	printf "\n\e[7;30;41m                    )  \e[0m"
-	printf "\n\e[7;30;41m (               ( /(  \e[0m"
-	printf "\n\e[7;30;41m )\\ )   (   (    )\\()) \e[0m"
-	printf "\n\e[7;30;41m(()/(   )\\  )\\ |((_)\\  \e[0m"
-	printf "\n\e[7;30;41m /((\e[7;30;42m_\e[7;30;41m)\e[7;30;42m_\e[7;30;41m((\e[7;30;42m_\e[7;30;41m)((\e[7;30;42m_\e[7;30;41m)|\e[7;30;42m_\e[7;30;41m((\e[7;30;42m_\e[7;30;41m) \e[0m"
-	printf "\n\e[7;30;41m(_)\e[0m\e[7;30;42m/ __| __| __| |/ /  \e[0m"
-	printf "\n\e[7;30;42m  | (_ | _|| _|  ' <   \e[0m"
-	printf "\n\e[7;30;42m   \\___|___|___|_|\\_\\ \e[0m\n\n"
-
-}
-
-##############################################################################
-
-banner
-printf '%s\n' "The process takes around 3-7 minutes"
-printf '%s' "Installing now...  "
-
-##############################################################################
-
-spin
-
-touch ftg-install.log
-if [ ! x"$SUDO_USER" = x"" ]; then
-	chown "$SUDO_USER:" ftg-install.log
-fi
-
-if [ ! x"" = x"$DYNO" ] && ! command -v python >/dev/null; then
-	# We are running in a heroku dyno without python, time to get ugly!
-	runout git clone https://github.com/heroku/heroku-buildpack-python || {
-		endspin "Bootstrap download failed!"
-		exit 1
-	}
-	rm -rf .heroku .cache .profile.d requirements.txt runtime.txt .env
-	mkdir .cache .env
-	echo "python-3.9.6" >runtime.txt
-	echo "pip" >requirements.txt
-	STACK=heroku-18 runout bash heroku-buildpack-python/bin/compile /app /app/.cache /app/.env ||
-		{
-			endspin "Bootstrap install failed!"
-			exit 1
-		}
-	rm -rf .cache
-	export PATH="/app/.heroku/python/bin:$PATH" # Prefer the bootstrapped python, incl. pip, over the system one.
-fi
-
-if [ -d "Friendly-Telegram/friendly-telegram" ]; then
-	cd Friendly-Telegram || {
-		endspin "Error: Install git package and re-run installer"
-		exit 6
-	}
-	DIR_CHANGED="yes"
-fi
-if [ -f ".setup_complete" ] || [ -d "friendly-telegram" -a ! x"" = x"$DYNO" ]; then
-	# If ftg is already installed by this script, or its in Heroku and installed
-	PYVER=""
-	if echo "$OSTYPE" | grep -qE '^linux-gnu.*'; then
-		PYVER="3"
+# Run command as the userbot user
+as_user() {
+	if [ "$(id -un)" = "$RUN_USER" ]; then
+		"$@"
+	else
+		# Different user is possible only when started via sudo, so sudo exists
+		sudo -u "$RUN_USER" -H "$@"
 	fi
-	endspin "Existing installation detected"
-	clear
-	banner
-	"python$PYVER" -m friendly-telegram "$@"
-	exit $?
-elif [ "$DIR_CHANGED" = "yes" ]; then
-	cd ..
+}
+
+ROOT_FLAG=()
+if [ "$RUN_USER" = "root" ]; then
+	warn "Userbot will run as root. It is safer to install it as a regular user with sudo."
+	ROOT_FLAG=(--root)
 fi
 
 ##############################################################################
 
-echo "Installing..." >ftg-install.log
+info "Installing system packages..."
+if command -v apt-get >/dev/null; then
+	quiet $SUDO apt-get update
+	quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ca-certificates ffmpeg dialog
+elif command -v dnf >/dev/null; then
+	quiet $SUDO dnf install -y git curl ca-certificates dialog
+	# ffmpeg is in RPM Fusion on Fedora/RHEL, so it is optional
+	quiet $SUDO dnf install -y ffmpeg || warn "ffmpeg not installed: modules with '# scope: ffmpeg' won't load."
+elif command -v pacman >/dev/null; then
+	quiet $SUDO pacman -Sy --noconfirm --needed git curl ca-certificates ffmpeg dialog
+else
+	die "Unsupported distro: apt, dnf or pacman is required."
+fi
 
-if echo "$OSTYPE" | grep -qE '^linux-gnu.*' && [ -f '/etc/debian_version' ]; then
-	PKGMGR="apt install -y"
-	if [ ! "$(whoami)" = "root" ]; then
-		# Relaunch as root, preserving arguments
-		if command -v sudo >/dev/null; then
-			endspin "Restarting as root..."
-			echo "Relaunching" >>ftg-install.log
-			sudo "$BASH" -c '. <('"$(command -v curl >/dev/null && echo 'curl -Ls' || echo 'wget -qO-')"' https://github.com/GeekTG/Friendly-Telegram/raw/master/install.sh) '"$*"
-			exit $?
+##############################################################################
+
+UV_DIR="$RUN_HOME/.local/bin"
+UV="$UV_DIR/uv"
+if [ ! -x "$UV" ]; then
+	if command -v uv >/dev/null && [ "$(id -un)" = "$RUN_USER" ]; then
+		UV="$(command -v uv)"
+		UV_DIR="$(dirname "$UV")"
+	else
+		info "Installing uv..."
+		as_user sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' >>"$LOG" 2>&1 ||
+			die "uv installation failed."
+	fi
+fi
+[ -x "$UV" ] || die "uv not found at $UV."
+
+# cloudflared gives the mini app panel a public HTTPS url (quick tunnel)
+CLOUDFLARED="$UV_DIR/cloudflared"
+if ! command -v cloudflared >/dev/null && [ ! -x "$CLOUDFLARED" ]; then
+	case "$(uname -m)" in
+		x86_64 | amd64) CF_ARCH="amd64" ;;
+		aarch64 | arm64) CF_ARCH="arm64" ;;
+		armv7l | armv6l) CF_ARCH="arm" ;;
+		i386 | i686) CF_ARCH="386" ;;
+		*) CF_ARCH="" ;;
+	esac
+
+	if [ -n "$CF_ARCH" ]; then
+		info "Installing cloudflared..."
+		as_user mkdir -p "$UV_DIR"
+		if quiet as_user curl -fLso "$CLOUDFLARED.tmp" \
+			"https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$CF_ARCH"; then
+			as_user chmod +x "$CLOUDFLARED.tmp"
+			as_user mv "$CLOUDFLARED.tmp" "$CLOUDFLARED"
 		else
-			PKGMGR="true"
+			as_user rm -f "$CLOUDFLARED.tmp"
+			warn "cloudflared download failed: the panel won't have a public url."
 		fi
 	else
-		runout dpkg --configure -a
-		runout apt update
+		warn "No cloudflared build for $(uname -m): the panel won't have a public url."
 	fi
-	PYVER="3"
-elif echo "$OSTYPE" | grep -qE '^linux-gnu.*' && [ -f '/etc/arch-release' ]; then
-	PKGMGR="pacman -Sy --noconfirm"
-	if [ ! "$(whoami)" = "root" ]; then
-		# Relaunch as root, preserving arguments
-		if command -v sudo >/dev/null; then
-			endspin "Restarting as root..."
-			echo "Relaunching" >>ftg-install.log
-			sudo "$BASH" -c '. <('"$(command -v curl >/dev/null && echo 'curl -Ls' || echo 'wget -qO-')"' https://github.com/GeekTG/Friendly-Telegram/raw/master/install.sh) '"$*"
-			exit $?
-		else
-			PKGMGR="true"
-		fi
-	fi
-	PYVER="3"
-elif echo "$OSTYPE" | grep -qE '^linux-android.*'; then
-	runout apt update
-	PKGMGR="apt install -y"
-	PYVER=""
-elif echo "$OSTYPE" | grep -qE '^darwin.*'; then
-	if ! command -v brew >/dev/null; then
-		ruby <(curl -fsSk https://raw.github.com/mxcl/homebrew/go)
-	fi
-	PKGMGR="brew install"
-	PYVER="3"
+fi
+
+##############################################################################
+
+if [ -d "$INSTALL_DIR/.git" ]; then
+	info "Updating existing installation in $INSTALL_DIR..."
+	quiet as_user git -C "$INSTALL_DIR" pull --ff-only || die "git pull failed."
 else
-	endspin "Unrecognised OS. Please follow https://ftg.geektg.ml/#installation"
-	exit 1
+	[ -e "$INSTALL_DIR" ] && die "$INSTALL_DIR exists and is not a git clone."
+	info "Cloning $REPO_URL into $INSTALL_DIR..."
+	quiet as_user git clone "$REPO_URL" "$INSTALL_DIR" || die "Clone failed."
+fi
+
+info "Installing dependencies (uv also installs suitable Python)..."
+# cryptg speeds up Telethon a lot, but may have no wheel for rare platforms
+(cd "$INSTALL_DIR" && quiet as_user "$UV" sync --frozen --no-dev --extra speedups) ||
+	(cd "$INSTALL_DIR" && quiet as_user "$UV" sync --frozen --no-dev) ||
+	die "Dependencies installation failed."
+
+PYTHON="$INSTALL_DIR/.venv/bin/python"
+
+##############################################################################
+
+if [ "$CREATE_SERVICE" = "yes" ] && command -v systemctl >/dev/null; then
+	info "Creating systemd service $SERVICE..."
+	# PATH contains uv (the updater installs new dependencies with it)
+	# and cloudflared (the mini app tunnel).
+	$SUDO tee "/etc/systemd/system/$SERVICE.service" >/dev/null <<EOF
+[Unit]
+Description=Friendly-Telegram userbot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$RUN_USER
+WorkingDirectory=$INSTALL_DIR
+Environment=PATH=$UV_DIR:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=$PYTHON -m friendly-telegram ${ROOT_FLAG[*]}
+Restart=always
+RestartSec=10
+# 78 = login is needed (no terminal to ask for it): don't restart in a loop
+RestartPreventExitStatus=78
+# Sessions, api_token.txt and the database are private to the user
+UMask=0077
+# Hardening: the userbot writes only to its directory and ~/.local
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	quiet $SUDO systemctl daemon-reload
+	HAS_SERVICE="yes"
+else
+	HAS_SERVICE="no"
 fi
 
 ##############################################################################
 
-runout $PKGMGR "python$PYVER" git || {  # skipcq
-	errorout "Core install failed."
-	exit 2
-}
+if compgen -G "$INSTALL_DIR/friendly-telegram*.session" >/dev/null; then
+	info "Session already exists, skipping login."
+else
+	[ "$HAS_SERVICE" = "yes" ] && quiet $SUDO systemctl stop "$SERVICE" || true
 
-if echo "$OSTYPE" | grep -qE '^linux-gnu.*'; then
-	runout $PKGMGR "python$PYVER-dev"  # skipcq
-	runout $PKGMGR "python$PYVER-pip"  # skipcq
-	runout $PKGMGR python3 python3-pip git python3-dev libwebp-dev libz-dev libjpeg-dev libopenjp2-7 libtiff5 ffmpeg imamgemagick libffi-dev libcairo2  # skipcq
-elif echo "$OSTYPE" | grep -qE '^linux-android.*'; then
-	runout $PKGMGR openssl libjpeg-turbo libwebp libffi libcairo build-essential libxslt libiconv  # skipcq
-elif echo "$OSTYPE" | grep -qE '^darwin.*'; then
-	runout $PKGMGR jpeg webp  # skipcq
+	info "First run: log in to Telegram."
+	info "When the userbot has started (you see its banner), press Ctrl+C to continue."
+	# Keep the installer alive on Ctrl+C: it stops only the userbot
+	trap 'true' INT
+	(cd "$INSTALL_DIR" && as_user "$PYTHON" -m friendly-telegram --no-miniapp "${ROOT_FLAG[@]}" "${FIRST_RUN_ARGS[@]}") || true
+	trap - INT
+
+	compgen -G "$INSTALL_DIR/friendly-telegram*.session" >/dev/null ||
+		die "Login was not completed. Re-run the installer to try again."
 fi
 
-runout $PKGMGR neofetch dialog  # skipcq
-
-##############################################################################
-
-SUDO_CMD=""
-if [ ! x"$SUDO_USER" = x"" ]; then
-	if command -v sudo >/dev/null; then
-		SUDO_CMD="sudo -u $SUDO_USER "
+# Secrets from older installations may be world-readable: a session gives
+# full access to the Telegram account, the database holds the bot token
+for secret in "$INSTALL_DIR"/friendly-telegram*.session "$INSTALL_DIR"/config-*.json \
+	"$INSTALL_DIR"/api_token.txt "$INSTALL_DIR"/config.json; do
+	if [ -e "$secret" ]; then
+		as_user chmod 600 "$secret"
 	fi
+done
+
+if [ "$HAS_SERVICE" = "yes" ]; then
+	quiet $SUDO systemctl enable "$SERVICE"
+	quiet $SUDO systemctl restart "$SERVICE"
+	info "Done! Userbot is running as systemd service '$SERVICE'."
+	printf '    panel:   open the chat with your inline bot and press the Panel button,\n'
+	printf '             or send .panel to any chat\n'
+	printf '    status:  sudo systemctl status %s\n' "$SERVICE"
+	printf '    logs:    sudo journalctl -u %s -f\n' "$SERVICE"
+	printf '    restart: sudo systemctl restart %s\n' "$SERVICE"
+else
+	info "Done! Start the userbot with:"
+	printf '    cd %s && %s run python -m friendly-telegram\n' "$INSTALL_DIR" "$UV"
 fi
 
-# shellcheck disable=SC2086
-${SUDO_CMD}rm -rf Friendly-Telegram
-# shellcheck disable=SC2086
-runout ${SUDO_CMD}git clone https://github.com/GeekTG/Friendly-Telegram || {
-	errorout "Clone failed."
-	exit 3
-}
-cd Friendly-Telegram || {
-	endspin "Error: Install git package and re-run installer"
-	exit 7
-}
-# shellcheck disable=SC2086
-runin ${SUDO_CMD}"python$PYVER" -m pip install --upgrade pip setuptools wheel --user
-# shellcheck disable=SC2086
-runin ${SUDO_CMD}"python$PYVER" -m pip install -r requirements.txt --upgrade --user --no-warn-script-location --disable-pip-version-check || {
-	errorin "Requirements failed!"
-	exit 4
-}
-endspin "Installation successful. Launching setup interface..."
-rm -f ../ftg-install.log
-touch .setup_complete
-# shellcheck disable=SC2086,SC2015
-${SUDO_CMD}"python$PYVER" -m friendly-telegram "$@" || {
-	echo "Python scripts failed"
-	exit 5
-}
+rm -f "$LOG"

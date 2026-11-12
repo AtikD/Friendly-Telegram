@@ -217,6 +217,7 @@ class GeekSecurityMod(loader.Module):
 
         return self._perms_map(config)
 
+    @loader.owner
     async def securitycmd(self, message: Message) -> None:
         """[command] - Configure command's security settings"""
         args = utils.get_args_raw(message).lower().strip()
@@ -382,26 +383,34 @@ class GeekSecurityMod(loader.Module):
         else:
             await utils.answer(message, self.strings(f"no_{group}"))
 
+    # Changing groups is owner-only: otherwise `sudo` could add itself to
+    # `owner` and get owner-only commands like `.e` (code execution)
+    @loader.owner
     async def sudoaddcmd(self, message: Message) -> None:
         """<user> - Add user to `sudo`"""
         await self._add_to_group(message, "sudo")
 
+    @loader.owner
     async def owneraddcmd(self, message: Message) -> None:
         """<user> - Add user to `owner`"""
         await self._add_to_group(message, "owner")
 
+    @loader.owner
     async def supportaddcmd(self, message: Message) -> None:
         """<user> - Add user to `support`"""
         await self._add_to_group(message, "support")
 
+    @loader.owner
     async def sudormcmd(self, message: Message) -> None:
         """<user> - Remove user from `sudo`"""
         await self._remove_from_group(message, "sudo")
 
+    @loader.owner
     async def ownerrmcmd(self, message: Message) -> None:
         """<user> - Remove user from `owner`"""
         await self._remove_from_group(message, "owner")
 
+    @loader.owner
     async def supportrmcmd(self, message: Message) -> None:
         """<user> - Remove user from `support`"""
         await self._remove_from_group(message, "support")

@@ -125,12 +125,16 @@ class Database(dict):
         if self._loading:
             await self._waiter.wait()
 
+        future = self._sync_future
         try:
             await self._backend.do_upload(json.dumps(self))
         except Exception as e:
-            self._sync_future.set_exception(e)
+            if not future.done():
+                future.set_exception(e)
+            return
 
-        self._sync_future.set_result(True)
+        if not future.done():
+            future.set_result(True)
 
     async def reload(self, event):
         if self._noop:

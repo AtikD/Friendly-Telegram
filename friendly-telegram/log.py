@@ -75,6 +75,14 @@ class MemoryHandler(logging.Handler):
                 self.release()
 
 
+def get_memory_handler():
+    """Get in-memory log buffer of the userbot, if logging is initialized"""
+    return next(
+        (h for h in logging.getLogger().handlers if isinstance(h, MemoryHandler)),
+        None,
+    )
+
+
 def init():
     formatter = _formatter(logging.BASIC_FORMAT, "")
     handler = logging.StreamHandler()

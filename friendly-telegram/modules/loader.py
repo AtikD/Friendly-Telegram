@@ -22,6 +22,7 @@ import inspect
 import logging
 import os
 import re
+import shutil
 import sys
 import urllib
 import uuid
@@ -168,7 +169,6 @@ class LoaderMod(loader.Module):
             "<i>Please, remove one of your old bots from @BotFather and restart userbot to load this module</i>"
         ),
         "version_incompatible": "🚫 <b>This module requires GeekTG {}+\nPlease, update with </b><code>.update</code>",
-        "non_heroku": "♓️ <b>This module is not supported on Heroku</b>",
         "ffmpeg_required": "🚫 <b>This module requires FFMPEG, which is not installed</b>",
         "developer": "\n🧑‍💻 <b>Developer: </b><code>{}</code>",
     }
@@ -185,16 +185,7 @@ class LoaderMod(loader.Module):
     async def dlmodcmd(self, message: Message) -> None:
         """Downloads and installs a module from the official module repo"""
         if args := utils.get_args(message):
-            args = args[0] if urllib.parse.urlparse(args[0]).netloc else args[0].lower()
-
-            if await self.download_and_install(args, message):
-                self._db.set(
-                    __name__,
-                    "loaded_modules",
-                    list(
-                        set(self._db.get(__name__, "loaded_modules", [])).union([args])
-                    ),
-                )
+            await self.install(args[0], message)
         else:
             text = utils.escape_html("\n".join(await self.get_repo_list("full")))
             await utils.answer(
@@ -247,6 +238,45 @@ class LoaderMod(loader.Module):
         )
         r.raise_for_status()
         return set(filter(lambda x: x, r.text.split("\n")))
+
+    async def install(self, source: str, message=None) -> bool:
+        """Install module by name from modules repo or by url and remember it,
+        so it is loaded again after restart"""
+        source = source if urllib.parse.urlparse(source).netloc else source.lower()
+
+        if not await self.download_and_install(source, message):
+            return False
+
+        self._db.set(
+            __name__,
+            "loaded_modules",
+            list(set(self._db.get(__name__, "loaded_modules", [])).union([source])),
+        )
+        return True
+
+    def unload(self, name: str) -> bool:
+        """Unload module by name or class name and don't load it after restart"""
+        worked = self.allmodules.unload_module(
+            name.capitalize()
+        ) + self.allmodules.unload_module(name)
+        without_prefix = []
+
+        for mod in worked:
+            if not mod.startswith("friendly-telegram.modules.") or not mod:
+                raise Exception("Assertion error")
+
+            without_prefix += [
+                unescape_percent(mod[len("friendly-telegram.modules.") :])
+            ]
+
+        it = set(self._db.get(__name__, "loaded_modules", [])).difference(
+            without_prefix
+        )
+        self._db.set(__name__, "loaded_modules", list(it))
+        it = set(self._db.get(__name__, "unloaded_modules", [])).union(without_prefix)
+        self._db.set(__name__, "unloaded_modules", list(it))
+
+        return bool(worked)
 
     async def download_and_install(self, module_name, message=None):
         try:
@@ -307,14 +337,7 @@ class LoaderMod(loader.Module):
     async def load_module(
         self, doc, message, name=None, origin="<string>", did_requirements=False
     ):
-        if re.search(r"# ?scope: ?non_heroku", doc) and "DYNO" in os.environ:
-            if isinstance(message, Message):
-                await utils.answer(message, self.strings("non_heroku"))
-            return
-
-        if re.search(r"# ?scope: ?ffmpeg", doc) and os.system(
-            "ffmpeg -version"
-        ):  # skipcq: BAN-B605, BAN-B607
+        if re.search(r"# ?scope: ?ffmpeg", doc) and not shutil.which("ffmpeg"):
             if isinstance(message, Message):
                 await utils.answer(message, self.strings("ffmpeg_required"))
             return
@@ -381,18 +404,36 @@ class LoaderMod(loader.Module):
                         message, self.strings("requirements_installing", message)
                     )
 
-                pip = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "-m",
-                    "pip",
-                    "install",
-                    "--upgrade",
-                    "-q",
-                    "--disable-pip-version-check",
-                    "--no-warn-script-location",
-                    *["--user"] if USER_INSTALL else [],
-                    *requirements,
+                # uv venvs don't contain pip, so prefer uv and install
+                # into environment of the running interpreter
+                uv = utils.get_uv()
+                cmd = (
+                    [
+                        *uv,
+                        "pip",
+                        "install",
+                        "--python",
+                        sys.executable,
+                        "--upgrade",
+                        "-q",
+                        *requirements,
+                    ]
+                    if uv
+                    else [
+                        sys.executable,
+                        "-m",
+                        "pip",
+                        "install",
+                        "--upgrade",
+                        "-q",
+                        "--disable-pip-version-check",
+                        "--no-warn-script-location",
+                        *(["--user"] if USER_INSTALL else []),
+                        *requirements,
+                    ]
                 )
+
+                pip = await asyncio.create_subprocess_exec(*cmd)
 
                 rc = await pip.wait()
 
@@ -620,25 +661,7 @@ class LoaderMod(loader.Module):
             await utils.answer(message, self.strings("no_class", message))
             return
 
-        worked = self.allmodules.unload_module(
-            args.capitalize()
-        ) + self.allmodules.unload_module(args)
-        without_prefix = []
-
-        for mod in worked:
-            if not mod.startswith("friendly-telegram.modules.") or not mod:
-                raise Exception("Assertion error")
-
-            without_prefix += [
-                unescape_percent(mod[len("friendly-telegram.modules.") :])
-            ]
-
-        it = set(self._db.get(__name__, "loaded_modules", [])).difference(
-            without_prefix
-        )
-        self._db.set(__name__, "loaded_modules", list(it))
-        it = set(self._db.get(__name__, "unloaded_modules", [])).union(without_prefix)
-        self._db.set(__name__, "unloaded_modules", list(it))
+        worked = self.unload(args)
 
         await utils.answer(
             message, self.strings("unloaded" if worked else "not_unloaded", message)

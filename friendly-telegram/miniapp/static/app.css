@@ -1,0 +1,287 @@
+/* Colors come from the Telegram theme, so the panel matches the client in
+   light and dark mode. Fallbacks are used only outside Telegram. */
+:root {
+  --bg: var(--tg-theme-secondary-bg-color, #efeff4);
+  --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #ffffff));
+  --text: var(--tg-theme-text-color, #000000);
+  --hint: var(--tg-theme-hint-color, #8e8e93);
+  --link: var(--tg-theme-link-color, #2481cc);
+  --accent: var(--tg-theme-button-color, #2481cc);
+  --on-accent: var(--tg-theme-button-text-color, #ffffff);
+  --danger: var(--tg-theme-destructive-text-color, #e53935);
+  --section-title: var(--tg-theme-section-header-text-color, var(--hint));
+  --separator: var(--tg-theme-section-separator-color, rgba(128, 128, 128, 0.22));
+
+  --radius: 12px;
+  --gutter: 16px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, monospace;
+  color-scheme: light dark;
+}
+
+* { box-sizing: border-box; }
+
+/* `display: flex` on .row etc. must not override the hidden attribute */
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.4 var(--font);
+  -webkit-text-size-adjust: 100%;
+}
+
+body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+
+button, input { font: inherit; color: inherit; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+a { color: var(--link); text-decoration: none; }
+
+code { font-family: var(--mono); font-size: 0.9em; }
+
+/* ---------- tabs ---------- */
+
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 8px var(--gutter);
+  background: var(--bg);
+}
+
+.tabs button {
+  border: 0;
+  border-radius: 9px;
+  padding: 7px 0;
+  background: transparent;
+  color: var(--hint);
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); }
+
+.tabs.hidden { display: none; }
+
+main { padding: 0 var(--gutter); max-width: 640px; margin: 0 auto; }
+
+/* ---------- grouped lists (Telegram settings style) ---------- */
+
+.group {
+  background: var(--surface);
+  border-radius: var(--radius);
+  overflow: hidden;
+  margin: 12px 0;
+}
+
+.group:empty { display: none; }
+
+.group-title {
+  margin: 24px 4px 6px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--section-title);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+/* Hairline between rows, inset from the left like in Telegram settings */
+.row, .updates, .option, .log-line { position: relative; }
+
+.row + .row::before,
+.row + .updates::before,
+.updates + .row::before,
+.option + .option::before,
+.log-line + .log-line::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 1px;
+  background: var(--separator);
+  transform: scaleY(0.5);
+  transform-origin: top;
+}
+
+.log-line + .log-line::before { left: 12px; }
+
+.row > span:last-child, .row > a:last-child {
+  color: var(--hint);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.row > a:last-child { color: var(--link); }
+
+.action { color: var(--link); cursor: pointer; font-size: 16px; }
+.action.danger { color: var(--danger); }
+.action:disabled { opacity: 0.5; cursor: default; }
+
+.note { margin: 6px 4px; font-size: 13px; color: var(--hint); }
+
+/* ---------- status hero: the one expressive element ---------- */
+
+.hero { padding: 28px 4px 12px; }
+
+.hero-name { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.2; }
+.hero-user { margin: 2px 0 0; color: var(--hint); }
+
+.uptime {
+  margin: 22px 0 0;
+  font-size: clamp(44px, 15vw, 64px);
+  font-weight: 200;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.hero-caption { margin: 6px 0 0; color: var(--hint); font-size: 14px; }
+
+.updates { padding: 10px 16px; font-size: 14px; }
+.updates p { margin: 0 0 6px; }
+.updates ul { margin: 0; padding: 0; list-style: none; }
+.updates li { padding: 3px 0; overflow-wrap: anywhere; }
+.updates .sha { color: var(--hint); font-family: var(--mono); font-size: 13px; margin-right: 8px; }
+
+/* ---------- modules ---------- */
+
+.install { display: flex; gap: 8px; margin: 12px 0 0; }
+
+input[type="text"], input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  appearance: none;
+}
+
+input::placeholder { color: var(--hint); }
+
+.install button, .opt-actions .primary {
+  flex: none;
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.install button:disabled, .opt-actions button:disabled { opacity: 0.5; }
+
+.search { margin-top: 8px; }
+
+.module-row { cursor: pointer; }
+.module-row .title { font-weight: 500; }
+.module-row .meta { color: var(--hint); font-size: 14px; white-space: nowrap; }
+
+.empty { padding: 14px 16px; color: var(--hint); font-size: 15px; }
+
+.module-head { padding: 20px 4px 4px; }
+.module-name { margin: 0; font-size: 22px; font-weight: 700; }
+.module-doc { margin: 4px 0 0; color: var(--hint); white-space: pre-line; }
+
+.cmd { display: block; }
+.cmd .name { font-family: var(--mono); font-size: 15px; }
+.cmd .doc { margin-top: 2px; color: var(--hint); font-size: 14px; white-space: pre-line; }
+
+.option { padding: 12px 16px; }
+.option label { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.option .doc { margin: 2px 0 8px; color: var(--hint); font-size: 14px; }
+.option input { background: var(--bg); font-family: var(--mono); font-size: 15px; }
+.option .default { margin: 6px 0 0; color: var(--hint); font-size: 13px; overflow-wrap: anywhere; }
+
+.opt-actions { display: flex; gap: 8px; margin-top: 8px; }
+.opt-actions button { border: 0; border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+.opt-actions .secondary { background: transparent; color: var(--link); }
+
+/* ---------- logs ---------- */
+
+.log-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 8px; }
+
+.levels { display: flex; gap: 4px; flex-wrap: wrap; }
+
+.levels button {
+  border: 0;
+  border-radius: 9px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--hint);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.levels button[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; }
+
+.link-btn { border: 0; background: none; color: var(--link); cursor: pointer; padding: 6px 0; }
+
+.logs {
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 4px 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.log-line {
+  margin: 0;
+  padding: 6px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 3px solid transparent;
+}
+
+.log-line time { color: var(--hint); margin-right: 6px; }
+.log-line.WARNING { border-left-color: #e0a100; }
+.log-line.ERROR, .log-line.CRITICAL { border-left-color: var(--danger); }
+
+/* ---------- misc ---------- */
+
+.blocked { padding: 25vh 8px 0; text-align: center; color: var(--hint); }
+.blocked .blocked-title { font-size: 20px; font-weight: 700; margin: 0 0 8px; color: var(--text); }
+
+.toast {
+  position: fixed;
+  left: var(--gutter);
+  right: var(--gutter);
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--bg);
+  font-size: 15px;
+  z-index: 5;
+}
+
+.toast.error { background: var(--danger); color: #fff; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation: toast-in 160ms ease-out; }
+  @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
+}

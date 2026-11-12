@@ -7,12 +7,12 @@ from telethon.tl.functions.channels import CreateChannelRequest, EditTitleReques
 from telethon.tl.types import Message
 import json
 import os
+import time
 
-from .. import main, utils
+from .. import utils
 
-is_okteto = "OKTETO" in os.environ
-
-ORIGIN = "/data" if is_okteto else "/".join(main.__file__.split("/")[:-2])
+# Database `config-<user_id>.json` is stored in the repo root
+ORIGIN = os.path.dirname(utils.get_base_dir())
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ class CloudBackend:
     async def _make_asset_channel(self):
         async with self._anti_double_asset_lock:
             if self._assets_already_exists:
-                return await self._find_data_channel()
+                return await self._find_asset_channel()
             self._assets_already_exists = True
             return (
                 await self._client(
@@ -72,8 +72,18 @@ class CloudBackend:
             with open(self._db_path, "r", encoding="utf-8") as f:
                 data = json.dumps(json.loads(f.read()))
             is_base_saved = True
-        except Exception:
-            data = {}
+        except FileNotFoundError:
+            data = "{}"
+        except (OSError, ValueError):
+            # Never overwrite a broken database with an empty one silently:
+            # keep it for manual recovery
+            broken = f"{self._db_path}.broken-{int(time.time())}"
+            os.replace(self._db_path, broken)
+            logger.critical(
+                f"Database {self._db_path} is corrupted, moved it to {broken}. "
+                "Starting with an empty database"
+            )
+            data = "{}"
 
         if not is_base_saved:
             chat = [
@@ -109,9 +119,17 @@ class CloudBackend:
         Return True or throw
         """
 
+        # Write to a temporary file and atomically replace the database, so a
+        # crash or a full disk in the middle of writing can't corrupt it.
+        # The database holds the bot token, so it is readable only by owner
+        tmp = f"{self._db_path}.tmp"
         try:
-            with open(self._db_path, "w", encoding="utf-8") as f:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(data or "{}")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self._db_path)
         except Exception:
             logger.exception("Database save failed!")
             raise

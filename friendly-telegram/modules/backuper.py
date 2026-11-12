@@ -34,6 +34,9 @@ class BackuperMod(loader.Module):
         self._db = db
         self._client = client
 
+    # Database holds the bot token and security groups, module list leads to
+    # code loading: backups and restores are owner-only
+    @loader.owner
     async def backupdbcmd(self, message: Message) -> None:
         """Create database backup [will be sent in pm]"""
         txt = io.BytesIO(json.dumps(self._db).encode("utf-8"))
@@ -41,6 +44,7 @@ class BackuperMod(loader.Module):
         await self._client.send_file("me", txt, caption=self.strings("backup_caption"))
         await message.delete()
 
+    @loader.owner
     async def restoredbcmd(self, message: Message) -> None:
         """Restore database from file"""
         reply = await message.get_reply_message()
@@ -60,6 +64,7 @@ class BackuperMod(loader.Module):
         await utils.answer(message, self.strings("db_restored", message))
         await self.allmodules.commands["restart"](await message.respond("_"))
 
+    @loader.owner
     async def backupmodscmd(self, message: Message) -> None:
         """Create backup of mods"""
         data = json.dumps(
@@ -85,6 +90,7 @@ class BackuperMod(loader.Module):
         )
         await message.delete()
 
+    @loader.owner
     async def restoremodscmd(self, message: Message) -> None:
         """<reply to file> - Restore mods from backup"""
         reply = await message.get_reply_message()

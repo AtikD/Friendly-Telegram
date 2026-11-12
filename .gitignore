@@ -10,6 +10,7 @@ database-*.json
 .tox
 .idea/
 venv/
+.venv/
 data/
 mishase_cache/
 translations/

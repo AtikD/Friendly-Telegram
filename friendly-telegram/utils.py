@@ -20,12 +20,15 @@
 
 import asyncio
 import functools
+import importlib.util
 import io
 import logging
 import os
-import shlex
 import random
+import shlex
+import shutil
 import string
+import sys
 
 import telethon
 from telethon.tl.custom.message import Message
@@ -38,27 +41,13 @@ from telethon.tl.types import (
     MessageMediaWebPage,
 )
 
-from . import __main__
-from . import main
 import git
+
+REPO_URL = "https://github.com/AtikD/Friendly-Telegram"
 
 
 def get_platform_name():
     """Get the name of the platform we're running on"""
-    is_termux = bool(os.popen('echo $PREFIX | grep -o "com.termux"').read())
-    is_okteto = "OKTETO" in os.environ
-
-    is_lavhost = "LAVHOST" in os.environ
-
-    if is_lavhost:
-        return f"✌️ lavHost {os.environ['LAVHOST']}"
-
-    if is_okteto:
-        return "☁️ Okteto"
-
-    if is_termux:
-        return "📱 Termux"
-
     return "📻 VDS"
 
 
@@ -127,21 +116,35 @@ def rand(length):
 
 def get_version_raw():
     """Get the version of the userbot"""
+    from . import main  # Lazy import: `main` imports `utils` itself
+
     return ".".join(list(map(str, list(main.__version__))))
 
 
 def get_git_info():
     try:
-        repo = git.Repo()
+        # Repo of the userbot itself, not of the current working directory
+        repo = git.Repo(os.path.dirname(get_base_dir()))
         ver = repo.heads[0].commit.hexsha
     except Exception:
         ver = ""
     return [
         ver,
-        f"https://github.com/GeekTG/Friendly-Telegram/commit/{ver}"
+        f"{REPO_URL}/commit/{ver}"
         if ver
         else "",
     ]
+
+
+def get_uv():
+    """Get command to run uv: list of args or `None` if uv is not installed"""
+    if uv := shutil.which("uv"):
+        return [uv]
+
+    if importlib.util.find_spec("uv") is not None:
+        return [sys.executable, "-m", "uv"]
+
+    return None
 
 
 def get_entity_id(entity):
@@ -159,8 +162,8 @@ def escape_quotes(text):
 
 
 def get_base_dir():
-    """Get directory of this file"""
-    return get_dir(__main__.__file__)
+    """Get directory of the `friendly-telegram` package"""
+    return get_dir(__file__)
 
 
 def get_dir(mod):
@@ -178,7 +181,7 @@ async def get_user(message):
     if isinstance(message.peer_id, PeerUser):
         try:
             await message.client.get_dialogs()
-        except telethon.rpcerrorlist.BotMethodInvalid:
+        except telethon.errors.BotMethodInvalidError:
             return None
 
         return await message.client.get_entity(message.sender_id)
@@ -200,7 +203,7 @@ async def get_user(message):
 def run_sync(func, *args, **kwargs):
     """Run a non-async function in a new thread and return an awaitable"""
     # Returning a coro
-    return asyncio.get_event_loop().run_in_executor(
+    return asyncio.get_running_loop().run_in_executor(
         None, functools.partial(func, *args, **kwargs)
     )
 

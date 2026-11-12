@@ -20,8 +20,10 @@ import asyncio
 import collections
 import logging
 import re
-from telethon import types
 import traceback
+
+import telethon
+from telethon import types
 
 from . import utils, main, security, loader
 
@@ -36,7 +38,7 @@ def _decrement_ratelimit(delay, data, key, severity):
     def inner():
         data[key] = max(0, data[key] - severity)
 
-    asyncio.get_event_loop().call_later(delay, inner)
+    asyncio.get_running_loop().call_later(delay, inner)
 
 
 class CommandDispatcher:
@@ -288,7 +290,6 @@ class CommandDispatcher:
                         old_respond = message.respond
 
                         def process_text(text):
-                            nonlocal grep, ungrep
                             res = []
 
                             for line in text.split("\n"):
@@ -434,3 +435,45 @@ class CommandDispatcher:
                 await func(message)
             except Exception as e:
                 logging.exception(f"Error running watcher {e}")
+
+    async def handle_deleted(self, event):
+        """Handle deleted messages and pass them to modules' `deleted_watcher`
+
+        `event` is `telethon.events.MessageDeleted.Event`:
+            - `event.deleted_ids` - list of deleted message ids
+            - `event.chat_id` - id of channel / supergroup, where messages were
+              deleted. Telegram doesn't send it for private chats and basic
+              groups, so it is `None` there
+        """
+        logging.debug("Messages deleted: %s", event.deleted_ids)
+        chat_id = (
+            telethon.utils.resolve_id(event.chat_id)[0]
+            if event.chat_id is not None
+            else None
+        )
+
+        blacklist_chats = self._db.get(main.__name__, "blacklist_chats", [])
+        whitelist_chats = self._db.get(main.__name__, "whitelist_chats", [])
+
+        if chat_id is not None and (
+            chat_id in blacklist_chats
+            or whitelist_chats
+            and chat_id not in whitelist_chats
+        ):
+            logging.debug("Deleted messages are in blacklisted chat")
+            return
+
+        bl = self._db.get(main.__name__, "disabled_watchers", {})
+
+        for func in self._modules.deleted_watchers:
+            modname = str(func.__self__.__class__.strings["name"])
+            if modname in bl and (
+                "*" in bl[modname] or chat_id is not None and chat_id in bl[modname]
+            ):
+                logging.debug(f"Ignored deleted watcher of module {modname}")
+                continue
+
+            try:
+                await func(event)
+            except Exception as e:
+                logging.exception(f"Error running deleted watcher {e}")

@@ -1,0 +1,4 @@
+# The project runs on Linux VPS: keep LF line endings everywhere,
+# otherwise bash fails on `\r` in install.sh
+* text=auto eol=lf
+*.png binary

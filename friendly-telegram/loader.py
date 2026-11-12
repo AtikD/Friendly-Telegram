@@ -18,6 +18,7 @@
 
 """Loads modules from disk and dispatches stuff, and stores state"""
 
+import ast
 import asyncio
 import functools
 import importlib
@@ -225,12 +226,12 @@ class Modules:
         self.aliases = {}
         self.modules = []  # skipcq: PTC-W0052
         self.watchers = []
+        self.deleted_watchers = []
         self._log_handlers = []
         self.client = None
         self._initial_registration = True
         self.added_modules = None
         self.use_inline = use_inline
-        self._fs = "DYNO" not in os.environ
 
     def register_all(self, mods=None):  # skipcq: PYL-W0613
         """Load all modules in the module directory"""
@@ -244,7 +245,7 @@ class Modules:
                 )
             ]
 
-            if self._fs and use_fs_for_modules():
+            if use_fs_for_modules():
                 mods += [
                     os.path.join(LOADED_MODULES_DIR, mod)
                     for mod in filter(
@@ -277,7 +278,7 @@ class Modules:
         ret = None
 
         for key, value in vars(module).items():
-            if key.endswith("Mod") and issubclass(value, Module):
+            if key.endswith("Mod") and isinstance(value, type) and issubclass(value, Module):
                 ret = value()
 
         if hasattr(module, "__version__"):
@@ -293,7 +294,7 @@ class Modules:
 
         cls_name = ret.__class__.__name__
 
-        if self._fs and use_fs_for_modules():
+        if use_fs_for_modules():
             path = os.path.join(LOADED_MODULES_DIR, f"{cls_name}.py")
 
             if not os.path.isfile(path) and origin == "<string>":
@@ -340,6 +341,18 @@ class Modules:
                 self.watchers += [instance.watcher]
         except AttributeError:
             pass
+
+        deleted_watcher = getattr(instance, "deleted_watcher", None)
+        if callable(deleted_watcher):
+            for watcher in self.deleted_watchers.copy():
+                if (
+                    watcher.__self__.__class__.__name__
+                    == instance.__class__.__name__
+                ):
+                    logging.debug("Removing deleted watcher for update %r", watcher)
+                    self.deleted_watchers.remove(watcher)
+
+            self.deleted_watchers += [deleted_watcher]
 
     def complete_registration(self, instance):
         """Complete registration of instance"""
@@ -492,12 +505,12 @@ class Modules:
         worked = []
         to_remove = []
 
-        for module in self.modules:
+        for module in self.modules.copy():
             if classname in (module.name, module.__class__.__name__):
                 worked += [module.__module__]
 
                 name = module.__class__.__name__
-                if self._fs and use_fs_for_modules():
+                if use_fs_for_modules():
                     path = os.path.join(LOADED_MODULES_DIR, f"{name}.py")
 
                     if os.path.isfile(path):
@@ -514,12 +527,19 @@ class Modules:
                 to_remove += module.commands.values()
                 if hasattr(module, "watcher"):
                     to_remove += [module.watcher]
+                if hasattr(module, "deleted_watcher"):
+                    to_remove += [module.deleted_watcher]
 
         logging.debug("to_remove: %r", to_remove)
         for watcher in self.watchers.copy():
             if watcher in to_remove:
                 logging.debug("Removing watcher for unload %r", watcher)
                 self.watchers.remove(watcher)
+
+        for watcher in self.deleted_watchers.copy():
+            if watcher in to_remove:
+                logging.debug("Removing deleted watcher for unload %r", watcher)
+                self.deleted_watchers.remove(watcher)
 
         aliases_to_remove = []
 
@@ -534,6 +554,31 @@ class Modules:
                 del self.aliases[alias]
 
         return worked
+
+    def set_config_value(self, module, option, value, db):
+        """Set config `option` of `module` and save it to database.
+
+        `value` is a string: Python literals (numbers, lists, `True`...) are
+        parsed, everything else stays a string. Empty string or `None`
+        resets option to default"""
+        if option not in module.config:
+            raise KeyError(option)
+
+        saved = db.setdefault(module.__module__, {}).setdefault("__config__", {})
+
+        if value is None or value == "":
+            saved.pop(option, None)
+        else:
+            try:
+                value = ast.literal_eval(value)
+            except (ValueError, SyntaxError):
+                pass
+
+            saved[option] = value
+
+        self.send_config_one(module, db, skip_hook=True)
+        db.save()
+        return module.config[option]
 
     def add_alias(self, alias, cmd):
         """Make an alias"""

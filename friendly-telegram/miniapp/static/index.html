@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Userbot panel</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="status" aria-selected="true">Status</button>
+    <button role="tab" data-tab="modules">Modules</button>
+    <button role="tab" data-tab="logs">Logs</button>
+  </nav>
+
+  <main>
+    <!-- Status -->
+    <section id="view-status" class="view" data-view="status">
+      <header class="hero">
+        <p class="hero-name" id="acc-name">…</p>
+        <p class="hero-user" id="acc-user"></p>
+        <p class="uptime" id="uptime" aria-label="Uptime">--:--:--</p>
+        <p class="hero-caption">running without a restart</p>
+      </header>
+
+      <div class="group">
+        <div class="row"><span>Version</span><span id="st-version"></span></div>
+        <div class="row"><span>Build</span><a id="st-build" target="_blank" rel="noopener"></a></div>
+        <div class="row"><span>Modules</span><span id="st-modules"></span></div>
+        <div class="row"><span>Inline bot</span><span id="st-bot"></span></div>
+        <div class="row"><span>Python</span><span id="st-python"></span></div>
+        <div class="row"><span>Telethon</span><span id="st-telethon"></span></div>
+        <div class="row"><span>aiogram</span><span id="st-aiogram"></span></div>
+      </div>
+
+      <div class="group">
+        <button class="row action" id="btn-check">Check for updates</button>
+        <div id="updates" class="updates" hidden></div>
+        <button class="row action" id="btn-update" hidden>Install updates and restart</button>
+        <button class="row action danger" id="btn-restart">Restart userbot</button>
+      </div>
+      <p class="note">After a restart or update the result is posted to your Saved Messages.</p>
+    </section>
+
+    <!-- Modules -->
+    <section id="view-modules" class="view" data-view="modules" hidden>
+      <form class="install" id="install-form">
+        <input id="install-source" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Module name or link to .py file" aria-label="Module name or link">
+        <button type="submit" id="install-btn">Install</button>
+      </form>
+      <input id="module-search" class="search" type="search" placeholder="Search modules" aria-label="Search modules">
+      <h2 class="group-title">Installed</h2>
+      <div class="group" id="list-external"></div>
+      <h2 class="group-title">Built in</h2>
+      <div class="group" id="list-core"></div>
+    </section>
+
+    <!-- Module details -->
+    <section id="view-module" class="view" data-view="module" hidden>
+      <header class="module-head">
+        <p class="module-name" id="md-name"></p>
+        <p class="module-doc" id="md-doc"></p>
+      </header>
+      <h2 class="group-title" id="md-config-title">Settings</h2>
+      <div id="md-config"></div>
+      <h2 class="group-title">Commands</h2>
+      <div class="group" id="md-commands"></div>
+      <div class="group">
+        <button class="row action danger" id="md-unload">Unload module</button>
+      </div>
+    </section>
+
+    <!-- Logs -->
+    <section id="view-logs" class="view" data-view="logs" hidden>
+      <div class="log-bar">
+        <div class="levels" role="radiogroup" aria-label="Minimum level">
+          <button data-level="DEBUG">Debug</button>
+          <button data-level="INFO" aria-checked="true">Info</button>
+          <button data-level="WARNING">Warning</button>
+          <button data-level="ERROR">Error</button>
+        </div>
+        <button id="logs-refresh" class="link-btn">Refresh</button>
+      </div>
+      <div id="logs" class="logs" aria-live="polite"></div>
+    </section>
+
+    <!-- Shown when opened outside Telegram or without access -->
+    <section id="view-blocked" class="view blocked" hidden>
+      <p class="blocked-title" id="blocked-title">Open the panel from Telegram</p>
+      <p id="blocked-text">Use the Panel button in the chat with your userbot's inline bot, or send <code>.panel</code>.</p>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

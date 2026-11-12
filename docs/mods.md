@@ -49,6 +49,21 @@ async def watcher(self, message: Message) -> None:
 ```
 Обработчик всех сообщений. В него приходят все события, которые вызваны другими сессиями (**не сессией юзербота**), включая сервисные сообщения.
 
+```python
+async def deleted_watcher(self, event: telethon.events.MessageDeleted.Event) -> None:
+```
+Обработчик удаленных сообщений. Вызывается, когда в любом чате удаляются сообщения.
+- `event.deleted_ids` - список ID удаленных сообщений;
+- `event.chat_id` - ID канала или супергруппы, где удалили сообщения. Telegram не сообщает чат для личных переписок и обычных групп, там `event.chat_id` равен `None`.
+
+Текст удаленного сообщения Telegram не присылает - если он нужен, модуль должен сам сохранять сообщения в `watcher` и искать их по ID. Обработчик уважает `blacklist_chats` / `whitelist_chats` и отключается так же, как `watcher` (`disabled_watchers`). Доступно в **GeekTG 3.2.0+**
+
+```python
+async def deleted_watcher(self, event):
+    for msg_id in event.deleted_ids:
+        logger.info(f"Message {msg_id} was deleted in {event.chat_id or 'PM / group'}")
+```
+
 
 ## utils.py
 Для повышения совместимости модуля рекомендуется использовать библиотеку `utils`. Она содержит множество полезных методов:

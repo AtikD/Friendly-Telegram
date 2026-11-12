@@ -18,14 +18,11 @@
 
 import argparse
 import asyncio
-import atexit
 import collections
-import functools
 import importlib
 import json
 import logging
 import os
-import platform
 import random
 import signal
 import socket
@@ -33,8 +30,6 @@ import sqlite3
 import sys
 import time
 
-import requests
-from requests import get
 from telethon import TelegramClient, events
 from telethon.errors.rpcerrorlist import (
     PhoneNumberInvalidError,
@@ -44,26 +39,20 @@ from telethon.errors.rpcerrorlist import (
 )
 from telethon.network.connection import ConnectionTcpFull
 from telethon.network.connection import ConnectionTcpMTProxyRandomizedIntermediate
-from telethon.sessions import StringSession, SQLiteSession
+from telethon.sessions import StringSession
 from telethon.tl.functions.channels import DeleteChannelRequest
 
 from . import utils, loader
 from .database import backend, frontend
 from .dispatcher import CommandDispatcher
+from .miniapp import MiniApp
 from .translations.core import Translator
 
-__version__ = (3, 1, 25)
-is_okteto = "OKTETO" in os.environ
+__version__ = (3, 2, 0)
 
-BASE_DIR = "/data" if is_okteto else os.path.dirname(utils.get_base_dir())
+# Repo root: sessions, `api_token.txt` and the database live here
+BASE_DIR = os.path.dirname(utils.get_base_dir())
 
-try:
-    from .web import core
-except ImportError:
-    web_available = False
-    logging.exception("Unable to import web")
-else:
-    web_available = True
 
 
 def run_config(db, data_root, phone=None, modules=None):
@@ -108,29 +97,21 @@ def save_config_key(key, value):
 save_config_key("use_fs_for_modules", get_config_key("use_fs_for_modules"))
 
 
+def _port_in_use(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        return sock.connect_ex(("localhost", port)) == 0
+
+
 def gen_port():
-    if "OKTETO" in os.environ:
-        return 8080
-
-    # But for own server we generate new free port, and assign to it
-
+    """Local port of mini app server: saved in config or random free one"""
     port = get_config_key("port")
     if port:
         return port
 
-    # If we didn't get port from config, generate new one
-    # First, try to randomly get port
-    port = random.randint(1024, 65536)
-
-    # Then ensure it's free
-    while (
-        socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect_ex(
-            ("localhost", port)
-        )
-        == 0
-    ):
-        # Until we find the free port, generate new one
-        port = random.randint(1024, 65536)
+    # If we didn't get port from config, generate new free one
+    port = random.randint(1024, 65535)
+    while _port_in_use(port):
+        port = random.randint(1024, 65535)
 
     return port
 
@@ -150,10 +131,15 @@ def parse_arguments():
     parser.add_argument("--token", "-t", action="append", dest="tokens")
     parser.add_argument("--no-nickname", "-nn", dest="no_nickname", action="store_true")
     parser.add_argument("--no-inline", dest="use_inline", action="store_false")
-    parser.add_argument("--hosting", "-lh", dest="hosting", action="store_true")
     parser.add_argument("--default-app", "-da", dest="default_app", action="store_true")
-    parser.add_argument("--web-only", dest="web_only", action="store_true")
-    parser.add_argument("--no-web", dest="web", action="store_false")
+    parser.add_argument(
+        "--no-miniapp",
+        dest="miniapp",
+        action="store_false",
+        help="Don't start the control panel (Telegram Mini App) and its tunnel",
+    )
+    # Web panel was removed. The flag is accepted, so old systemd units still work
+    parser.add_argument("--no-web", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--data-root",
         dest="data_root",
@@ -186,12 +172,6 @@ def parse_arguments():
         help="MTProto proxy secret",
     )
     parser.add_argument(
-        "--docker-deps-internal",
-        dest="docker_deps_internal",
-        action="store_true",
-        help="This is for internal use only. If you use it, things will go wrong.",
-    )
-    parser.add_argument(
         "--root",
         dest="disable_root_check",
         action="store_true",
@@ -199,10 +179,6 @@ def parse_arguments():
     )
     arguments = parser.parse_args()
     logging.debug(arguments)
-    if sys.platform == "win32":
-        # Subprocess support; not needed in 3.8 but not harmful
-        asyncio.set_event_loop(asyncio.ProactorEventLoop())
-
     return arguments
 
 
@@ -284,8 +260,35 @@ def get_proxy(arguments):
     return None, ConnectionTcpFull
 
 
-def sigterm(app, signum, handler):  # skipcq: PYL-W0613
-    sys.exit(143)  # SIGTERM + 128
+# Exit code for "login is needed": systemd unit doesn't restart on it
+EXIT_NEED_LOGIN = 78
+
+
+def need_login(reason):
+    """Login needs a terminal: stop instead of waiting for input forever"""
+    logging.critical(
+        f"{reason}. Log in from the console: stop the service, run "
+        "`uv run python -m friendly-telegram` in the userbot directory "
+        "(or re-run install.sh), then start the service again"
+    )
+    sys.exit(EXIT_NEED_LOGIN)
+
+
+def install_stop_handlers(loop, clients):
+    """On SIGTERM (systemctl stop/restart) and SIGINT disconnect clients
+    instead of dying at once: `amain` then flushes the database, which is
+    saved with a 10s delay, so recent changes are not lost"""
+
+    def stop():
+        logging.warning("Stopping, saving the database...")
+        for client in clients:
+            asyncio.ensure_future(client.disconnect())
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, stop)
+        except (NotImplementedError, RuntimeError):
+            pass  # Windows: no signal handlers in event loop
 
 
 class SuperList(list):
@@ -316,53 +319,30 @@ class SuperList(list):
 def main():  # noqa: C901
     """Main entrypoint"""
     arguments = parse_arguments()
-    loop = asyncio.get_event_loop()
+    # Python 3.12+ doesn't create event loop implicitly, so create it
+    # explicitly. Telethon's sync helpers (`client.start()`) use this loop too
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
 
     clients = SuperList()
     phones, authtoken = get_phones(arguments)
     api_token = get_api_token(arguments, arguments.default_app)
     proxy, conn = get_proxy(arguments)
 
-    if web_available:
-        web = (
-            core.Web(
-                data_root=arguments.data_root,
-                api_token=api_token,
-                proxy=proxy,
-                connection=conn,
-                hosting=arguments.hosting,
-                default_app=arguments.default_app,
-            )
-            if arguments.web
-            else None
-        )
-    else:
-        web = None
-
     save_config_key("port", arguments.port)
+
+    interactive = sys.stdin.isatty()
 
     while api_token is None:
         if arguments.no_auth:
             return
-        if web:
-            loop.run_until_complete(web.start(arguments.port))
-            print("Web mode ready for configuration")  # noqa: T001
-            port = str(web.port)
-            if platform.system() == "Linux" and not os.path.exists(
-                "/etc/os-release"
-            ):
-                print(f"Please visit http://localhost:{port}")
-            else:
-                ipaddress = get("https://api.ipify.org").text
-                print(
-                    f"Please visit http://{ipaddress}:{port}"
-                )
-            loop.run_until_complete(web.wait_for_api_token_setup())
-            api_token = web.api_token
-        else:
-            run_config({}, arguments.data_root)
-            importlib.invalidate_caches()
-            api_token = get_api_token(arguments)
+
+        if not interactive:
+            need_login("API ID and hash are not set")
+
+        run_config({}, arguments.data_root)
+        importlib.invalidate_caches()
+        api_token = get_api_token(arguments)
 
     if authtoken:
         for phone, token in authtoken.items():
@@ -387,41 +367,11 @@ def main():  # noqa: C901
         if arguments.no_auth:
             return
 
-        if web:
-            if not web.running.is_set():
-                loop.run_until_complete(web.start(arguments.port))
-                print("Web mode ready for configuration")  # noqa: T001
-                port = str(web.port)
-                if platform.system() == "Linux" and not os.path.exists(
-                    "/etc/os-release"
-                ):
-                    print(f"Please visit http://localhost:{port}")
-                else:
-                    ipaddress = get("https://api.ipify.org").text
-                    print(
-                        f"Please visit http://{ipaddress}:{port}"
-                    )
-            loop.run_until_complete(web.wait_for_clients_setup())
-            clients = web.clients
-            for client in clients:
-                session = SQLiteSession(
-                    os.path.join(
-                        arguments.data_root or BASE_DIR,
-                        f"friendly-telegram-+{'X' * (len(client.phone) - 5)}{client.phone[-4:]}", # skipcq: FLK-E501
-                    )
-                )
+        if not interactive:
+            need_login("There is no Telegram session")
 
-                session.set_dc(
-                    client.session.dc_id,
-                    client.session.server_address,
-                    client.session.port,
-                )
-                session.auth_key = client.session.auth_key
-                session.save()
-                client.session = session
-        else:
-            phone = input("Please enter your phone: ")
-            phones = {phone.split(":", maxsplit=1)[0]: phone}
+        phone = input("Please enter your phone: ")
+        phones = {phone.split(":", maxsplit=1)[0]: phone}
 
     for phone_id, phone in phones.items():
         session = os.path.join(
@@ -439,6 +389,13 @@ def main():  # noqa: C901
                 connection_retries=None,
             )
 
+            if not interactive:
+                # Without a terminal Telethon would ask for the phone via
+                # input() and crash, and systemd would restart it forever
+                loop.run_until_complete(client.connect())
+                if not loop.run_until_complete(client.is_user_authorized()):
+                    need_login(f"Session of {phone or 'the account'} is not logged in")
+
             client.start()
             client.phone = phone
 
@@ -455,9 +412,16 @@ def main():  # noqa: C901
                 f"'friendly-telegram-{phone if phone else ''}.session'"
             )
             continue
-        except (TypeError, AuthKeyDuplicatedError):
-            os.remove(f"{session}.session")
-            main()
+        except AuthKeyDuplicatedError:
+            # Telegram has invalidated this session (it was used from two
+            # places at once). Keep the file for inspection, but don't use it
+            dead = f"{session}.session.duplicated-{int(time.time())}"
+            os.replace(f"{session}.session", dead)
+            logging.critical(
+                f"Session of {phone or 'unknown'} was used in two places at once "
+                f"and is revoked by Telegram. Moved it to {dead}, log in again"
+            )
+            continue
         except (ValueError, ApiIdInvalidError):
             # Bad API hash/ID
             run_config({}, arguments.data_root)
@@ -478,8 +442,22 @@ def main():  # noqa: C901
         )
     )
 
-    loops = [amain_wrapper(client, clients, web, arguments) for client in clients]
+    panel = None
+    if arguments.miniapp and clients:
+        panel = MiniApp(arguments.port)
+        try:
+            loop.run_until_complete(panel.start())
+        except OSError:
+            logging.exception("Can't start mini app server, panel is disabled")
+            panel = None
+
+    install_stop_handlers(loop, clients)
+
+    loops = [amain_wrapper(client, clients, panel, arguments) for client in clients]
     loop.run_until_complete(asyncio.gather(*loops))
+
+    if panel is not None:
+        loop.run_until_complete(panel.stop())
 
 
 async def amain_wrapper(client, *args, **kwargs):
@@ -493,10 +471,9 @@ async def amain_wrapper(client, *args, **kwargs):
             first = False
 
 
-async def amain(first, client, allclients, web, arguments):
+async def amain(first, client, allclients, panel, arguments):
     """Entrypoint for async init, run once for each user"""
     setup = arguments.setup
-    web_only = arguments.web_only
     client.parse_mode = "HTML"
     await client.start()
 
@@ -564,35 +541,32 @@ async def amain(first, client, allclients, web, arguments):
 
     await babelfish.init(client)
 
-    modules = loader.Modules()
-    no_nickname = arguments.no_nickname
+    modules = loader.Modules(arguments.use_inline)
 
-    if web:
-        await web.add_loader(client, modules, db)
-        await web.start_if_ready(len(allclients), arguments.port)
-    if not web_only:
-        dispatcher = CommandDispatcher(modules, db, no_nickname)
-        client.dispatcher = dispatcher
+    dispatcher = CommandDispatcher(modules, db, arguments.no_nickname)
+    client.dispatcher = dispatcher
+    await dispatcher.init(client)
+    modules.check_security = dispatcher.check_security
 
-    if not web_only:
-        await dispatcher.init(client)
-        modules.check_security = dispatcher.check_security
-
-        client.add_event_handler(dispatcher.handle_incoming, events.NewMessage)
-
-        client.add_event_handler(dispatcher.handle_incoming, events.ChatAction)
-
-        client.add_event_handler(
-            dispatcher.handle_command, events.NewMessage(forwards=False)
-        )
-
-        client.add_event_handler(dispatcher.handle_command, events.MessageEdited())
+    client.add_event_handler(dispatcher.handle_incoming, events.NewMessage)
+    client.add_event_handler(dispatcher.handle_incoming, events.ChatAction)
+    client.add_event_handler(
+        dispatcher.handle_command, events.NewMessage(forwards=False)
+    )
+    client.add_event_handler(dispatcher.handle_command, events.MessageEdited())
+    client.add_event_handler(dispatcher.handle_deleted, events.MessageDeleted())
 
     modules.register_all(to_load)
 
     modules.send_config(db, babelfish)
 
     await modules.send_ready(client, db, allclients)
+
+    if panel is not None:
+        try:
+            await panel.register(client, modules, db)
+        except Exception:
+            logging.exception("Can't register account in mini app")
 
     if first:
         try:

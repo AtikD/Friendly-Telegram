@@ -21,7 +21,6 @@ import atexit
 import functools
 import logging
 import os
-import subprocess
 import sys
 import uuid
 import telethon
@@ -30,9 +29,12 @@ import git
 from git import Repo, GitCommandError
 from telethon.tl.types import Message
 
-from .. import loader, utils
+from .. import loader, miniapp, utils
 
 logger = logging.getLogger(__name__)
+
+# Changes in these files require dependencies reinstallation
+DEPENDENCY_FILES = {"pyproject.toml", "uv.lock"}
 
 
 @loader.tds
@@ -52,23 +54,21 @@ class UpdaterMod(loader.Module):
         "already_updated": "✅ <b>Already up to date!</b>",
         "installing": "🔁 <b>Installing updates...</b>",
         "success": "✅ <b>Restart successful!</b>",
-        "heroku_warning": (
-            "⚠️ <b>Heroku API key has not been set.</b>\n"
-            "Update was successful but updates will reset every time the bot restarts."
-        ),
         "origin_cfg_doc": "Git origin URL, for where to update from",
-        "heroku_support": (
-            "<b>🧸 Heroku is no longer supported. "
-            "We ask you to migrate to other platforms. "
-            "If you do not migrate, new updates will not be supported. "
-            "At the bottom, there are buttons to install on supported platforms.</b>"
+        "update_failed": (
+            "🚫 <b>Update failed: can't pull from git.</b>\n"
+            "<code>{}</code>"
+        ),
+        "deps_failed": (
+            "⚠️ <b>Code is updated, but dependencies were not installed.</b>\n"
+            "Run <code>uv sync</code> in the userbot directory, then restart it."
         ),
     }
 
     def __init__(self):
         self.config = loader.ModuleConfig(
             "GIT_ORIGIN_URL",
-            "https://github.com/GeekTG/Friendly-Telegram",
+            utils.REPO_URL,
             lambda m: self.strings("origin_cfg_doc", m),
         )
 
@@ -106,143 +106,107 @@ class UpdaterMod(loader.Module):
     @loader.owner
     async def downloadcmd(self, message: Message) -> None:
         """Downloads userbot updates"""
-        if "DYNO" in os.environ:
-            if not self.inline.init_complete:
-                return await utils.answer(
-                    message,
-                    self.strings("heroku_support"),
-                )
-            return await self.inline.form(
-                text=self.strings("heroku_support"),
-                message=message,
-                reply_markup=[
-                    [{"text": "🗄 Install to VPS", "url": "https://docs.geektg.tk/"}],
-                    [
-                        {
-                            "text": "☁️ Install to Okteto",
-                            "url": "https://cloud.okteto.com/#/deploy?repository=https://github.com/GeekTG/Friendly-Telegram",
-                        },
-                        {
-                            "text": "🖥 Install to lavhost",
-                            "url": "https://t.me/lavhostbot?start=R2Vla1RH",
-                        },
-                    ],
-                ],
-            )
         message = await utils.answer(message, self.strings("downloading", message))
         await self.download_common()
         await utils.answer(message, self.strings("downloaded", message))
 
-    async def download_common(self):
+    async def download_common(self) -> bool:
+        """Pull updates from git. Returns `True` if dependencies changed"""
+        return await utils.run_sync(self._pull)
+
+    def _pull(self) -> bool:
+        root = os.path.dirname(utils.get_base_dir())
         try:
-            repo = Repo(os.path.dirname(utils.get_base_dir()))
-            origin = repo.remote("origin")
-            r = origin.pull()
-            new_commit = repo.head.commit
-            for info in r:
-                if info.old_commit:
-                    for d in new_commit.diff(info.old_commit):
-                        if d.b_path == "requirements.txt":
-                            return True
-            return False
+            repo = Repo(root)
         except git.exc.InvalidGitRepositoryError:
-            repo = Repo.init(os.path.dirname(utils.get_base_dir()))
+            # Installed without git (e.g. from archive): turn it into a clone
+            repo = Repo.init(root)
             origin = repo.create_remote("origin", self.config["GIT_ORIGIN_URL"])
             origin.fetch()
             repo.create_head("master", origin.refs.master)
             repo.heads.master.set_tracking_branch(origin.refs.master)
             repo.heads.master.checkout(True)
-            return (
-                False  # Heroku never needs to install dependencies because we redeploy
-            )
+            return True
+
+        r = repo.remote("origin").pull()
+        new_commit = repo.head.commit
+        return any(
+            d.b_path in DEPENDENCY_FILES
+            for info in r
+            if info.old_commit
+            for d in new_commit.diff(info.old_commit)
+        )
 
     @staticmethod
-    def req_common() -> None:
-        # Now we have downloaded new code, install requirements
+    async def req_common() -> bool:
+        """Install dependencies from uv.lock into the environment of the
+        running interpreter. `--inexact` keeps packages, installed by
+        modules (`# requires: ...`). Returns `True` on success"""
         logger.debug("Installing new requirements...")
-        try:
-            subprocess.run(  # skipcq: PYL-W1510
-                [
-                    sys.executable,
-                    "-m",
-                    "pip",
-                    "install",
-                    "-r",
-                    os.path.join(
-                        os.path.dirname(utils.get_base_dir()), "requirements.txt"
-                    ),
-                    "--user",
-                ]
+        uv = utils.get_uv()
+        if uv is None:
+            logger.error(
+                "uv is not installed, so dependencies are not updated. "
+                "Install uv (https://docs.astral.sh/uv/) and run `uv sync`"
             )
+            return False
 
-        except subprocess.CalledProcessError:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *uv,
+                "sync",
+                "--frozen",
+                "--inexact",
+                cwd=os.path.dirname(utils.get_base_dir()),
+                env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix},
+            )
+            rc = await proc.wait()
+        except OSError:
             logger.exception("Req install failed")
+            return False
+
+        if rc != 0:
+            logger.error(f"`uv sync` failed with code {rc}")
+
+        return rc == 0
 
     @loader.owner
     async def updatecmd(self, message: Message, hard: bool = False) -> None:
         """Downloads userbot updates"""
-        # We don't really care about asyncio at this point, as we are shutting down
-        if "DYNO" in os.environ:
-            if not self.inline.init_complete:
-                return await utils.answer(
-                    message,
-                    self.strings("heroku_support"),
-                )
-            return await self.inline.form(
-                text=self.strings("heroku_support"),
-                message=message,
-                reply_markup=[
-                    [{"text": "🗄 Install to VPS", "url": "https://docs.geektg.tk/"}],
-                    [
-                        {
-                            "text": "☁️ Install to Okteto",
-                            "url": "https://cloud.okteto.com/#/deploy?repository=https://github.com/GeekTG/Friendly-Telegram",
-                        },
-                        {
-                            "text": "🖥 Install to lavhost",
-                            "url": "https://t.me/lavhostbot?start=R2Vla1RH",
-                        },
-                    ],
-                ],
-            )
         if hard:
-            os.system(
-                f"cd {utils.get_base_dir()} && cd .. && git reset --hard HEAD"
-            )  # skipcq: BAN-B605
+            # Local changes break `git pull`, so drop them and try once more
+            await utils.run_sync(
+                Repo(os.path.dirname(utils.get_base_dir())).git.reset, "--hard", "HEAD"
+            )
 
         try:
-            try:
-                msgs = await utils.answer(message, self.strings("downloading", message))
-            except telethon.errors.rpcerrorlist.MessageNotModifiedError:
-                pass
+            msgs = await utils.answer(message, self.strings("downloading", message))
+        except telethon.errors.rpcerrorlist.MessageNotModifiedError:
+            msgs = [message]
 
+        try:
             req_update = await self.download_common()
+        except GitCommandError as e:
+            if not hard:
+                return await self.updatecmd(msgs[0], True)
 
-            try:
-                message = (
-                    await utils.answer(msgs, self.strings("installing", message))
-                )[0]
-            except telethon.errors.rpcerrorlist.MessageNotModifiedError:
-                pass
+            return await utils.answer(
+                msgs,
+                self.strings("update_failed", message).format(
+                    utils.escape_html(str(e).strip())
+                ),
+            )
 
-            if heroku_key := os.environ.get("heroku_api_token"):
-                from .. import heroku
+        try:
+            message = (await utils.answer(msgs, self.strings("installing", message)))[0]
+        except telethon.errors.rpcerrorlist.MessageNotModifiedError:
+            message = msgs[0]
 
-                await self.prerestart_common(message)
-                heroku.publish(self.allclients, heroku_key)
-                # If we pushed, this won't return.
-                # If the push failed, we will get thrown at.
-                # So this only happens when remote is already up to date.
-                self._db.set(__name__, "selfupdatechat", None)
-                self._db.set(__name__, "selfupdatemsg", None)
+        if req_update and not await self.req_common():
+            # Restart with old dependencies may break the userbot
+            return await utils.answer(message, self.strings("deps_failed", message))
 
-                await utils.answer(message, self.strings("already_updated", message))
-            else:
-                if req_update:
-                    self.req_common()
-                await self.restart_common(message)
-        except GitCommandError:
-            await self.updatecmd(message, True)
+        await self.restart_common(message)
 
     @loader.unrestricted
     async def sourcecmd(self, message: Message) -> None:
@@ -271,15 +235,7 @@ class UpdaterMod(loader.Module):
 
     async def update_complete(self, client):
         logger.debug("Self update successful! Edit message")
-        heroku_key = os.environ.get("heroku_api_token")
-        herokufail = ("DYNO" in os.environ) and (heroku_key is None)
-
-        if herokufail:
-            logger.warning("heroku token not set")
-            msg = self.strings("heroku_warning")
-        else:
-            logger.debug("Self update successful! Edit message")
-            msg = self.strings("success")
+        msg = self.strings("success")
 
         await client.edit_message(
             self._db.get(__name__, "selfupdatechat"),
@@ -289,6 +245,8 @@ class UpdaterMod(loader.Module):
 
 
 def restart(*argv):
+    # `execl` keeps children alive, so stop the mini app tunnel explicitly
+    miniapp.kill_all()
     os.execl(  # skipcq: BAN-B606
         sys.executable,  # skipcq: BAN-B606
         sys.executable,  # skipcq: BAN-B606

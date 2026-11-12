@@ -1,32 +1,81 @@
-<hr>
-<a href="https://deepsource.io/gh/GeekTG/Friendly-Telegram/?ref=repository-badge"><img src="https://deepsource.io/gh/GeekTG/Friendly-Telegram.svg/?label=active+issues&show_trend=true&token=9Zxse6cjEZ0Hwh1PJJ3mMTWw"></img></a>
-<a href="https://deepsource.io/gh/GeekTG/Friendly-Telegram/?ref=repository-badge" target="_blank"><img alt="DeepSource" title="DeepSource" src="https://deepsource.io/gh/GeekTG/Friendly-Telegram.svg/?label=resolved+issues&show_trend=true&token=9Zxse6cjEZ0Hwh1PJJ3mMTWw"/></a>
-<hr>
-<h2><img src="https://github.com/GeekTG/assets/raw/master/57-server-lineal.gif" align="center" width="45"> Installation</h2>
-<img src="https://github.com/GeekTG/assets/raw/master/geektg.gif"></img>
-<a href="https://cloud.okteto.com/#/deploy?repository=https://github.com/GeekTG/Friendly-Telegram"><img src="https://lilwonka.ml/temp/okteto.png" height="65"></a>
-<a href="https://t.me/lavhostbot?start=R2Vla1RH"><img src="https://github.com/GeekTG/assets/raw/master/lavhost.png" height="65"></a>
-<hr>
-<h2><img src="https://github.com/GeekTG/assets/raw/master/56-document-outline.gif" align="center" width="45">Changes</h2>
-<ul>
-    <li>📥 Latest Telegram Layers with reactions, video stickers and other stuff</li>
-    <li>🔐 Security improvements</li>
-    <li>🔮 UI/UX improvements</li>
-    <li>📼 New core modules</li>
-    <li>🔑 Quick bug fixes (compared to official FTG)</li>
-    <li>🔄 Inline Buttons, available not only for core modules, but for every developer</li>
-    <li>⏭ Inline Galleries for every developer</li>
-    <li>🌐 Full backward compatibility with older version and with official FTG modules </li>
-</ul>
-<hr>
-<h2><img src="https://github.com/GeekTG/assets/raw/master/744-pendrive-storage-lineal.gif" align="center" width="65"> Requirements</h2>
-<ul>
-    <li>📦 Python 3.8 or above</li>
-    <li>💾 Requirements from <code>requirements.txt</code></li>
-    <li>🗄 API ID and Hash from <a href="https://my.telegram.org/apps">Telegram</a> or use default ones</li>
-    <li>🗃 Some basic knowledge of terminal</li>
-</ul>
-<hr>
-<h2><img src="https://github.com/GeekTG/assets/raw/master/112-book-morph-outline.gif" align="center" width="50"> Documentation</h2>
-<b>Check out the folder <code>docs</code> for developers' documentation<br>
-User documentation is available <a href="https://docs.geektg.tk/">here</a></b>
+# GeekTG (Friendly-Telegram)
+
+Telegram userbot built on Telethon, designed to run on a Linux VPS. Dependencies are managed by [uv](https://docs.astral.sh/uv/).
+
+## Features
+
+- 📥 Latest Telegram API layers (Telethon 1.45) with reactions, video stickers and other new features
+- 🔄 Inline buttons and ⏭ inline galleries for every module (aiogram 3)
+- 🗑 Deleted-messages hook for modules (`deleted_watcher`)
+- 🎛 Control panel as a Telegram Mini App in the inline bot: status, restart and update, modules, module settings and logs
+- 🌐 Full backward compatibility with official FTG modules
+
+## Requirements
+
+- A Linux VPS with `apt`, `dnf` or `pacman` (Debian, Ubuntu, Fedora, Arch, …) and `sudo`
+- API ID and hash from [my.telegram.org](https://my.telegram.org/apps), or the default ones (`--default-app`)
+
+Python is not required up front: uv installs a suitable version (3.10+) on its own.
+
+## Installation
+
+Run the installer as a regular user with sudo rights:
+
+```bash
+bash <(curl -Ls https://github.com/AtikD/Friendly-Telegram/raw/master/install.sh)
+```
+
+The installer:
+
+1. installs `git`, `ffmpeg` and `dialog`, then uv and `cloudflared`;
+2. clones the repository into `~/Friendly-Telegram` and runs `uv sync`;
+3. runs the first login in the console (API ID/hash, phone, code). Once the userbot has started, press `Ctrl+C`;
+4. creates and starts the `friendly-telegram` systemd service.
+
+Installer options: `--dir <path>` sets the install directory and `--no-service` skips creating the systemd service. Any other arguments, such as `--default-app`, are passed to the userbot on the first run.
+
+## Control panel
+
+The panel is a Telegram Mini App inside the userbot's inline bot. Open the chat with the bot and press **Panel** in the menu, or send `.panel` and the bot will send you a button.
+
+- Telegram opens mini apps only over HTTPS. The userbot runs `cloudflared` and gets a free `*.trycloudflare.com` address through a Cloudflare quick tunnel, so you don't need a domain or an open port. The address changes on every restart, and the bot updates the menu button by itself.
+- The panel server listens on `127.0.0.1` only. Every request carries Telegram's signed `initData`, and only owners of the userbot get access.
+- Use `--no-miniapp` to turn the panel off.
+
+## Management
+
+```bash
+sudo systemctl status friendly-telegram     # status
+sudo journalctl -u friendly-telegram -f     # logs
+sudo systemctl restart friendly-telegram    # restart
+```
+
+In Telegram, `.update` updates the userbot (`git pull` plus `uv sync` when dependencies changed) and `.restart` restarts it. The panel has the same buttons.
+
+If the Telegram session stops being valid, the service stops with exit code 78 and doesn't restart in a loop, and the journal says what to do. To log in again:
+
+```bash
+sudo systemctl stop friendly-telegram
+cd ~/Friendly-Telegram && uv run python -m friendly-telegram   # log in, then Ctrl+C
+sudo systemctl start friendly-telegram
+```
+
+## Security
+
+- Sessions (`*.session`, full access to the account), `api_token.txt` and the database (`config-*.json`, contains the bot token) are readable only by the userbot's user. Don't copy them anywhere.
+- `owner` can do everything, including running code (`.e`) and loading modules. `sudo` can use most commands but can't change permissions or restore the database. Give `owner` only to people you trust with the server.
+- Third-party modules run with full rights of the userbot. Install modules only from sources you trust.
+
+## Manual run
+
+```bash
+git clone https://github.com/AtikD/Friendly-Telegram && cd Friendly-Telegram
+uv sync --extra speedups
+uv run python -m friendly-telegram
+```
+
+For the panel, put a [cloudflared](https://github.com/cloudflare/cloudflared/releases) binary into `PATH` or `~/.local/bin`.
+
+## Documentation
+
+Developer documentation is in the [`docs`](docs) folder: [modules](docs/mods.md) and [inline](docs/inline.md).
