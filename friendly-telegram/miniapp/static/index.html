@@ -68,10 +68,11 @@
                placeholder="Name or URL" aria-label="Module name or link to .py file"
                aria-describedby="install-note"
                data-i18n-placeholder="modules.source_short" data-i18n-label="modules.source">
-        <button type="submit" id="install-btn" data-i18n="modules.install">Install</button>
+        <button type="submit" id="install-btn" class="btn" data-i18n="modules.install">Install</button>
       </form>
-      <!-- Filled by fieldError(): tied to the field with aria-describedby -->
-      <p class="field-error" id="install-error" hidden></p>
+      <!-- Filled by setFieldError(): tied to the field with aria-describedby,
+           role "alert" reads it out once, like errors of config fields -->
+      <p class="field-error" id="install-error" role="alert" hidden></p>
       <p class="note install-note" id="install-note" data-i18n="modules.source">Module name or link to .py file</p>
       <input id="module-search" class="search" type="search" placeholder="Search modules" aria-label="Search modules"
              data-i18n-placeholder="modules.search" data-i18n-label="modules.search">
@@ -132,7 +133,8 @@
     </button>
   </div>
 
-  <div class="toast" id="toast" role="status" hidden></div>
+  <!-- A permanent status region, never hidden: see .toast in app.css -->
+  <div class="toast" id="toast" role="status"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

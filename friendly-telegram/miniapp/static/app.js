@@ -176,7 +176,7 @@ const I18N = {
     "config.reset_done": ({ key }) => `${key}: сброшено`,
     "logs.level": "Минимальный уровень",
     "logs.controls": "Управление логами",
-    // A minimum level filter in a 58px cell at 320px: "Отладка" and
+    // A minimum level filter in a ~61px cell at 320px: "Отладка" and
     // "Предупреждения" don't fit, so the labels say what is shown
     "logs.debug": "Все",
     "logs.info": "Инфо",
@@ -396,17 +396,23 @@ function placeAllPills(instant = false) {
 
 let toastTimer = null;
 let toastLeaveTimer = null;
+// #toast is a permanent status region (never display: none, which isn't
+// announced reliably): shown with .shown, emptied once it has faded out
 function toast(text, isError = false) {
   const node = $("#toast");
   clearTimeout(toastTimer);
   clearTimeout(toastLeaveTimer);
-  node.textContent = text;
   node.classList.toggle("error", isError);
-  node.classList.remove("leaving");
-  node.hidden = false;
-  if (!reducedMotion) {
-    node.classList.add("entering");
-    requestAnimationFrame(() => requestAnimationFrame(() => node.classList.remove("entering")));
+  const show = () => {
+    node.textContent = text;
+    node.classList.add("shown");
+  };
+  // The same text again isn't a change: cleared first, so it's read out
+  if (node.textContent === text) {
+    node.textContent = "";
+    requestAnimationFrame(show);
+  } else {
+    show();
   }
   toastTimer = setTimeout(hideToast, isError ? 5000 : 2600);
   haptic.notify(isError ? "error" : "success");
@@ -414,14 +420,8 @@ function toast(text, isError = false) {
 
 function hideToast() {
   const node = $("#toast");
-  node.classList.add("leaving");
-  toastLeaveTimer = setTimeout(
-    () => {
-      node.hidden = true;
-      node.classList.remove("leaving");
-    },
-    reducedMotion ? 0 : 240
-  );
+  node.classList.remove("shown");
+  toastLeaveTimer = setTimeout(() => (node.textContent = ""), reducedMotion ? 0 : 260);
 }
 
 function confirmAction(text) {

@@ -24,6 +24,7 @@
   --accent-text: var(--accent);
   --accent-fill: var(--accent);
   --danger-fill: var(--danger);
+  --control-edge: var(--hint);
   /* Outside Telegram only: app.js sets Telegram's scheme on <html> */
   color-scheme: light dark;
 }
@@ -39,6 +40,9 @@
     --accent-text: color-mix(in srgb, var(--accent) 75%, var(--text));
     --danger: color-mix(in srgb, var(--tg-theme-destructive-text-color, #e53935) 70%, var(--text));
     --section-title: color-mix(in srgb, var(--tg-theme-section-header-text-color, var(--tg-theme-hint-color, #8e8e93)) 70%, var(--text));
+    /* Edge of a control drawn on the section (the off switch): 3:1 to it,
+       softer than text. Old WebViews use the hint itself */
+    --control-edge: color-mix(in srgb, var(--hint) 78%, var(--surface));
   }
 }
 
@@ -84,6 +88,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* A row fills its group, which clips with overflow: hidden (rounded
+   corners). Its ring goes inside, following the group's corner radius */
+.group > :focus-visible { outline-offset: -2px; border-radius: calc(var(--radius) - 2px); }
+
 a { color: var(--link); text-decoration: none; }
 
 code { font-family: var(--mono); font-size: 0.9em; }
@@ -103,10 +111,9 @@ code { font-family: var(--mono); font-size: 0.9em; }
   top: 0;
   z-index: 3;
   padding: 8px var(--gutter);
-  background: var(--bg); /* old WebViews without color-mix */
-  background: color-mix(in srgb, var(--bg) 94%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  /* Opaque: a blur under 94% of the background wasn't visible, but cost a
+     repaint of the scrolled content on every frame */
+  background: var(--bg);
 }
 
 .tabs button {
@@ -312,18 +319,6 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 .btn.secondary { background: transparent; color: var(--link); font-weight: 500; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 
-.install button {
-  flex: none;
-  border: 0;
-  border-radius: 10px;
-  padding: 10px 16px;
-  background: var(--accent-fill);
-  color: var(--on-accent);
-  font-weight: 600;
-  cursor: pointer;
-}
-.install button:disabled { opacity: 0.45; }
-
 /* Error of a field, under it and tied to it with aria-describedby */
 .field-error { margin: 6px 0 0; color: var(--danger); font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
 .install + .field-error { margin: 6px 4px 0; }
@@ -388,9 +383,12 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 .opt-actions .btn.secondary { padding: 8px 10px; }
 .text-link { border: 0; background: none; padding: 0; color: var(--link); font-size: inherit; cursor: pointer; }
 
-.switch-row, .select-row { cursor: pointer; align-items: center; }
+/* Only a switch row toggles on a click anywhere (app.js); a select row
+   opens from its select */
+.switch-row, .select-row { align-items: center; }
+.switch-row { cursor: pointer; }
 .switch-row .label, .select-row .label { min-width: 0; flex: 1; }
-.switch-row .label > :first-child, .select-row .label > :first-child { display: block; overflow-wrap: anywhere; cursor: pointer; }
+.switch-row .label > :first-child, .select-row .label > :first-child { display: block; overflow-wrap: anywhere; }
 .label .doc { display: block; overflow-wrap: anywhere; }
 
 /* iOS-like switch on a real checkbox, so it's accessible */
@@ -404,8 +402,10 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
   margin: 0;
   border-radius: 999px;
   background: color-mix(in srgb, var(--hint) 35%, transparent);
+  /* Off, the track is a light fill: the edge keeps it 3:1 to the section */
+  box-shadow: inset 0 0 0 1px var(--control-edge);
   cursor: pointer;
-  transition: background-color 220ms;
+  transition: background-color 220ms, box-shadow 220ms;
 }
 
 .switch::after {
@@ -422,7 +422,7 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
   transition: transform 260ms var(--spring), width 160ms;
 }
 
-.switch:checked { background: var(--accent); }
+.switch:checked { background: var(--accent); box-shadow: none; }
 .switch:checked::after { transform: translateX(20px); }
 .switch:active::after { width: 31px; }
 .switch:checked:active::after { transform: translateX(16px); }
@@ -539,8 +539,13 @@ body.has-bottom-bar .bottom-bar { display: flex; }
 
 .levels button[aria-checked="true"] { color: var(--text); font-weight: 600; }
 
-/* A cell is 58px at 320px: a bold label in Russian needs a smaller size */
-@media (max-width: 359px) { .levels button { font-size: 13px; } }
+/* A cell is ~61px at 320px. Russian labels are ~55px at 13px, a checked
+   (bold) one more, and neighbours ("Важные Ошибки") read as one phrase:
+   12px and some of the bar's gutter keep 8px+ between them */
+@media (max-width: 359px) {
+  .bottom-bar { padding-left: 10px; padding-right: 10px; gap: 6px; }
+  .levels button { font-size: 12px; padding-left: 3px; padding-right: 3px; }
+}
 
 .icon-btn {
   flex: none;
@@ -574,6 +579,8 @@ body.has-bottom-bar .bottom-bar { display: flex; }
 }
 
 .log-line time { color: var(--hint); margin-right: 6px; }
+/* A message, not a log line */
+.logs .empty { font-family: var(--font); line-height: 1.4; }
 .log-line.WARNING { border-left-color: var(--warning); }
 .log-line.ERROR, .log-line.CRITICAL { border-left-color: var(--danger); }
 
@@ -597,11 +604,44 @@ body.has-bottom-bar .bottom-bar { display: flex; }
   overflow-wrap: anywhere;
   z-index: 5;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  /* Always in the tree: a status region that appears from display: none
+     isn't announced reliably. Hidden only visually, empty when hidden */
+  opacity: 0;
+  transform: translateY(14px) scale(0.97);
+  pointer-events: none;
 }
+
+.toast.shown { opacity: 1; transform: none; pointer-events: auto; }
 
 body.has-bottom-bar .toast { bottom: calc(var(--bar-height) + 12px + env(safe-area-inset-bottom)); }
 
 .toast.error { background: var(--danger-fill); color: #fff; }
+
+/* Pressed rows: a state, not motion, so also with reduced motion */
+button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12%, transparent); }
+
+/* Mouse (Telegram Desktop): hover feedback. Touch screens don't get it,
+   a hover sticks there after a tap */
+@media (hover: hover) and (pointer: fine) {
+  button.row:hover:not(:disabled) { background: color-mix(in srgb, var(--hint) 8%, transparent); }
+  button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 14%, transparent); }
+  .tabs button:hover:not([aria-selected="true"]),
+  .levels button:hover:not([aria-checked="true"]) { color: var(--text); }
+  .btn.secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--hint) 14%, transparent); }
+  .icon-btn:hover { background: color-mix(in srgb, var(--hint) 14%, var(--surface)); }
+  a[href]:hover, .text-link:hover, .item-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+  .switch:hover:not(:disabled) { filter: brightness(0.96); }
+}
+
+/* A filled button goes further from its label color, like --accent-fill */
+@supports (color: rgb(from red r g b)) and (color: color-mix(in srgb, red, blue)) {
+  @media (hover: hover) and (pointer: fine) {
+    .btn:not(.secondary):hover:not(:disabled) {
+      background: color-mix(in srgb, var(--accent-fill) 88%,
+        rgb(from var(--on-accent) calc(255 - r) calc(255 - g) calc(255 - b)));
+    }
+  }
+}
 
 /* ---------- motion ---------- */
 
@@ -653,11 +693,10 @@ body.has-bottom-bar .toast { bottom: calc(var(--bar-height) + 12px + env(safe-ar
   .expand.open > div > * { opacity: 1; }
 
   /* Press feedback */
-  button.row, .btn, .install button, .icon-btn, .tabs button, .levels button {
+  button.row, .btn, .icon-btn, .tabs button, .levels button {
     transition: transform 140ms var(--ease-out), background-color 160ms, color 200ms, opacity 160ms;
   }
-  button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12%, transparent); }
-  .btn:active:not(:disabled), .install button:active:not(:disabled), .icon-btn:active { transform: scale(0.95); }
+  .btn:active:not(:disabled), .icon-btn:active { transform: scale(0.95); }
   .tabs button:active, .levels button:active { transform: scale(0.94); }
 
   .icon-btn.spin svg { animation: spin 700ms var(--ease-out); }
@@ -680,8 +719,7 @@ body.has-bottom-bar .toast { bottom: calc(var(--bar-height) + 12px + env(safe-ar
   @keyframes bar-in { from { transform: translateY(100%); } }
 
   .toast { transition: transform 260ms var(--spring), opacity 200ms; }
-  .toast.leaving, .toast.entering { transform: translateY(14px) scale(0.97); opacity: 0; }
 
-  .btn.busy, .install button.busy { animation: busy 1s ease-in-out infinite; }
+  .btn.busy { animation: busy 1s ease-in-out infinite; }
   @keyframes busy { 50% { opacity: 0.55; } }
 }
