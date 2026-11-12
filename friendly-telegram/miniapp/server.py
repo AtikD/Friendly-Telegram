@@ -163,14 +163,28 @@ def _json_error(status, message):
     return web.json_response({"error": message}, status=status)
 
 
+class ApiError(Exception):
+    """Error of an `/api/` request, sent as JSON `{"error": message}`.
+    Not `web.HTTPException(reason=...)`: a reason can't hold line breaks,
+    and messages of modules or exceptions often do"""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
 class MiniApp:
     def __init__(self, port, tunnel=None):
         self.port = port
         self.accounts = {}
         self.tunnel = tunnel or CloudflareTunnel(port, self._on_url)
         self._runner = None
+        # Strong references: the loop keeps only weak ones to running tasks
+        self._tasks = set()
 
         self.app = web.Application(middlewares=[self._errors_middleware, self._auth_middleware])
+        self.app.on_response_prepare.append(self._cache_headers)
         self.app.router.add_get("/", self.index)
         self.app.router.add_static("/static/", STATIC_DIR)
         self.app.router.add_get("/api/status", self.status)
@@ -190,6 +204,26 @@ class MiniApp:
     @property
     def url(self):
         return self.tunnel.url
+
+    def _spawn(self, coro, what):
+        """Run `coro` in the background, logging its errors"""
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+
+        def done(task):
+            self._tasks.discard(task)
+            if not task.cancelled() and task.exception() is not None:
+                logger.error(f"Mini app {what} failed", exc_info=task.exception())
+
+        task.add_done_callback(done)
+        return task
+
+    @staticmethod
+    async def _cache_headers(request, response):
+        # Static files change only with an update, and an update restarts
+        # the tunnel, which gives the panel a new origin with an empty cache
+        if request.path.startswith("/static/") and response.status == 200:
+            response.headers["Cache-Control"] = "max-age=3600"
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -285,21 +319,21 @@ class MiniApp:
                 continue  # Signed by another bot or forged
 
             if time.time() - data.auth_date.timestamp() > INIT_DATA_MAX_AGE:
-                raise web.HTTPUnauthorized(reason="Init data expired, reopen the app")
+                raise ApiError(401, "Init data expired, reopen the app")
 
             if data.user is None or data.user.id not in account.owners():
-                raise web.HTTPForbidden(reason="You are not an owner of this userbot")
+                raise ApiError(403, "You are not an owner of this userbot")
 
             return account, data.user.id
 
-        raise web.HTTPUnauthorized(reason="Invalid init data")
+        raise ApiError(401, "Invalid init data")
 
     @web.middleware
     async def _auth_middleware(self, request, handler):
         if request.path.startswith("/api/"):
             header = request.headers.get("Authorization", "")
             if not header.startswith("tma "):
-                raise web.HTTPUnauthorized(reason="Open the panel from Telegram")
+                raise ApiError(401, "Open the panel from Telegram")
 
             request["account"], request["user_id"] = self.authorize(header[4:])
 
@@ -309,6 +343,8 @@ class MiniApp:
     async def _errors_middleware(self, request, handler):
         try:
             return await handler(request)
+        except ApiError as e:
+            return _json_error(e.status, e.message)
         except web.HTTPException as e:
             if not request.path.startswith("/api/") or e.status < 400:
                 raise
@@ -360,7 +396,7 @@ class MiniApp:
         changes on every restart, so browser storage would be lost"""
         language = (await request.json()).get("language")
         if language not in LANGUAGES:
-            raise web.HTTPBadRequest(reason=f"Language must be one of: {', '.join(LANGUAGES)}")
+            raise ApiError(400, f"Language must be one of: {', '.join(LANGUAGES)}")
 
         account = request["account"]
         # The chosen language goes first, other preferences stay as fallbacks
@@ -376,9 +412,10 @@ class MiniApp:
         if babel is not None:
             babel.set_preferred_languages(preferred)
 
-        # The bot's menu button has a translated title too
+        # The bot's menu button has a translated title too. A request per
+        # owner to the Bot API: the panel doesn't wait for them
         if self.url:
-            await self._set_menu_button(account, self.url)
+            self._spawn(self._set_menu_button(account, self.url), "menu button update")
 
         return web.json_response({"ok": True, "language": language, "preferred": preferred})
 
@@ -402,19 +439,16 @@ class MiniApp:
         message in Saved Messages after restart"""
         updater = account.module("UpdaterMod")
         if updater is None:
-            raise web.HTTPNotFound(reason="Updater module is not loaded")
+            raise ApiError(404, "Updater module is not loaded")
 
         msg = await account.client.send_message("me", text)
 
         async def later():
             # Let the HTTP response go out before the process is restarted
             await asyncio.sleep(0.5)
-            try:
-                await getattr(updater, action)(msg)
-            except Exception:
-                logger.exception(f"Mini app {action} failed")
+            await getattr(updater, action)(msg)
 
-        asyncio.ensure_future(later())
+        self._spawn(later(), action)
         return web.json_response({"ok": True})
 
     async def restart(self, request):
@@ -434,7 +468,7 @@ class MiniApp:
             if name in (getattr(module, "name", None), module.__class__.__name__):
                 return module
 
-        raise web.HTTPNotFound(reason=f"Module {name} not found")
+        raise ApiError(404, f"Module {name} not found")
 
     async def modules_list(self, request):
         account = request["account"]
@@ -465,7 +499,7 @@ class MiniApp:
     def _loader(account):
         loader_mod = account.module("LoaderMod")
         if loader_mod is None:
-            raise web.HTTPNotFound(reason="Loader module is not loaded")
+            raise ApiError(404, "Loader module is not loaded")
 
         return loader_mod
 
@@ -473,11 +507,11 @@ class MiniApp:
         account = request["account"]
         source = str((await request.json()).get("source", "")).strip()
         if not source:
-            raise web.HTTPBadRequest(reason="Module name or url is required")
+            raise ApiError(400, "Module name or url is required")
 
         before = {m.__class__.__name__ for m in account.modules.modules}
         if not await self._loader(account).install(source):
-            raise web.HTTPBadRequest(reason=f"Can't install {source}, check logs")
+            raise ApiError(400, f"Can't install {source}, check logs")
 
         added = [
             getattr(m, "name", m.__class__.__name__)
@@ -490,10 +524,10 @@ class MiniApp:
         account = request["account"]
         name = str((await request.json()).get("name", "")).strip()
         if not name:
-            raise web.HTTPBadRequest(reason="Module name is required")
+            raise ApiError(400, "Module name is required")
 
         if not self._loader(account).unload(name):
-            raise web.HTTPNotFound(reason=f"Module {name} not found")
+            raise ApiError(404, f"Module {name} not found")
 
         return web.json_response({"ok": True})
 
@@ -534,10 +568,10 @@ class MiniApp:
         value = body.get("value")
 
         if not getattr(module, "config", None) or key not in module.config:
-            raise web.HTTPNotFound(reason=f"Option {key} not found")
+            raise ApiError(404, f"Option {key} not found")
 
         if value is not None and not isinstance(value, str):
-            raise web.HTTPBadRequest(reason="Value must be a string or null")
+            raise ApiError(400, "Value must be a string or null")
 
         kind = "raw" if body.get("raw") else _kind(module.config.getdef(key), module.config[key])
         if value is not None:
@@ -552,10 +586,11 @@ class MiniApp:
 
                 expected = {"bool": (bool,), "int": (int,), "float": (int, float)}[kind]
                 if type(parsed) not in expected:
-                    raise web.HTTPBadRequest(
-                        reason={"bool": "Value must be True or False",
-                                "int": "Enter a whole number",
-                                "float": "Enter a number"}[kind]
+                    raise ApiError(
+                        400,
+                        {"bool": "Value must be True or False",
+                         "int": "Enter a whole number",
+                         "float": "Enter a number"}[kind],
                     )
 
         account.modules.set_config_value(module, key, value, account.db)
@@ -566,7 +601,7 @@ class MiniApp:
     def _page_module(self, request):
         module = self._find_module(request["account"], request.match_info["name"])
         if not callable(getattr(module, "miniapp_page", None)):
-            raise web.HTTPNotFound(reason="This module has no page in the panel")
+            raise ApiError(404, "This module has no page in the panel")
 
         return module
 
@@ -579,14 +614,15 @@ class MiniApp:
         body = await request.json()
 
         # The page is rendered again, so callbacks see the current state
+        # (they are closures made by `miniapp_page`, nothing else holds them)
         widget = ui.find(await ui.render(module), body.get("id"))
         if widget is None:
-            raise web.HTTPNotFound(reason="This control is gone, the page was refreshed")
+            raise ApiError(404, "This control is gone, the page was refreshed")
 
         try:
             message = await ui.call(widget, ui.coerce(widget, body.get("value")))
         except ui.UIError as e:
-            raise web.HTTPBadRequest(reason=str(e) or "Can't do it")
+            raise ApiError(400, str(e) or "Can't do it")
 
         sections = await ui.render(module)
         return web.json_response({"ok": True, "message": message, "sections": ui.public(sections)})
@@ -600,17 +636,15 @@ class MiniApp:
 
         level = logging.getLevelName(request.query.get("level", "INFO").upper())
         if not isinstance(level, int):
-            raise web.HTTPBadRequest(reason="Unknown log level")
+            raise ApiError(400, "Unknown log level")
 
         try:
             limit = max(1, min(int(request.query.get("limit", 300)), 2500))
         except ValueError:
-            raise web.HTTPBadRequest(reason="Bad limit")
+            raise ApiError(400, "Bad limit")
 
-        records = sorted(
-            (r for r in handler.dump() if r.levelno >= level),
-            key=lambda r: r.created,
-        )[-limit:]
+        # `dump()` is already in order: handled records, then newer ones
+        records = [r for r in handler.dump() if r.levelno >= level][-limit:]
 
         return web.json_response(
             {

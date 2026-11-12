@@ -294,19 +294,38 @@ function chevron() {
   return svg;
 }
 
+// Pending end handlers of `replay`: node -> {class: handler}
+const replays = new WeakMap();
+
 // Play a CSS animation class on `node` once. The class is removed at the
-// end: otherwise the animation replays every time the view is shown again
-function replay(node, cls) {
+// end: otherwise the animation replays every time the view is shown again.
+// `animated`: the element that runs the animation, when the class on `node`
+// animates a child (`.icon-btn.spin svg`)
+function replay(node, cls, animated = node) {
   if (!node || reducedMotion) return;
+  const pending = replays.get(node) || {};
+  if (pending[cls]) pending[cls](); // a replay before the end: drop the old handler
   node.classList.remove(cls);
   void node.offsetWidth; // reflow, so the animation starts again
   node.classList.add(cls);
-  const done = (e) => {
-    if (e.target !== node) return; // animations of children bubble up
+  const finish = () => {
     node.classList.remove(cls);
     node.removeEventListener("animationend", done);
+    node.removeEventListener("animationcancel", done);
+    delete pending[cls];
   };
+  // Other animations of children bubble up too: they don't end this one.
+  // A cancel comes late, also from the animation this replay restarted:
+  // it counts only if nothing runs any more (e.g. the view was hidden)
+  const done = (e) => {
+    if (e.target !== animated) return;
+    if (e.type === "animationcancel" && animated.getAnimations && animated.getAnimations().length) return;
+    finish();
+  };
+  pending[cls] = finish;
+  replays.set(node, pending);
   node.addEventListener("animationend", done);
+  node.addEventListener("animationcancel", done);
 }
 
 const flash = (node) => replay(node, "flash");
@@ -483,16 +502,18 @@ function selectTab(tab, initial = false) {
     loadStatus().catch(handleError);
   } else if (tab === "modules") {
     if (state.modules.length) {
-      renderModules();
+      // Already rendered: shown as is, refreshed in place only if outdated
       showView("modules", animation);
-      fetchModules()
-        .then((data) => token === navToken && applyModules(data))
-        .catch(handleError);
+      if (modulesStale()) {
+        fetchModules()
+          .then((data) => token === navToken && applyModules(data))
+          .catch(handleError);
+      }
     } else {
       navigate(token, "modules", animation, fetchModules(), applyModules, { fadeTargets: ["#module-lists"] });
     }
   } else if (tab === "logs") {
-    navigate(token, "logs", animation, fetchLogs(), (data) => renderLogs(data, { initial: true }), {
+    navigate(token, "logs", animation, fetchLogs(), (data) => isCurrentLogs(data) && renderLogs(data, { initial: true }), {
       fadeTargets: ["#logs"],
       after: () => {
         placePill($(".levels"), $(".levels button[aria-checked='true']"), true);
@@ -549,13 +570,22 @@ function renderStatus(s) {
   fill("#st-aiogram", s.aiogram);
 }
 
+// Changed by every language switch. A status requested before the switch
+// (or answered while it is saved) carries the old language: it's ignored
+let languageVersion = 0;
+let languagePending = 0;
+
 async function loadStatus() {
+  const version = languageVersion;
   const s = await api("/api/status");
   const first = !state.status;
   state.status = s;
   // The panel shares the language with the userbot (.setlang). If it was
   // never set, the Telegram language becomes the language of both
-  if (s.language && s.language !== lang) applyLanguage(s.language);
+  const switched = version !== languageVersion || languagePending > 0;
+  if (switched) {
+    // the user has just chosen a language: it wins
+  } else if (s.language && s.language !== lang) applyLanguage(s.language);
   else if (!s.language) api("/api/language", { method: "POST", body: { language: lang } }).catch(() => {});
   renderStatus(s);
 
@@ -570,8 +600,15 @@ async function loadStatus() {
 
 async function setLanguage(code) {
   haptic.select();
+  languageVersion++;
+  languagePending++;
   applyLanguage(code);
-  await api("/api/language", { method: "POST", body: { language: code } });
+  modulesAt = 0; // descriptions of modules are translated by the userbot
+  try {
+    await api("/api/language", { method: "POST", body: { language: code } });
+  } finally {
+    languagePending--;
+  }
 }
 
 async function checkUpdates() {
@@ -609,8 +646,18 @@ async function runRestart(kind) {
 /* ---------------------------------------------------------------- modules */
 
 const fetchModules = () => api("/api/modules");
+// The list is fetched again on the tab only when it may be outdated
+const MODULES_MAX_AGE = 30000;
+let modulesKey = null; // the last list as JSON: an unchanged one isn't re-rendered
+let modulesAt = 0; // when it was fetched, 0: changed by the panel, fetch again
+
+const modulesStale = () => Date.now() - modulesAt > MODULES_MAX_AGE;
 
 function applyModules(data) {
+  modulesAt = Date.now();
+  const key = JSON.stringify(data);
+  if (key === modulesKey) return;
+  modulesKey = key;
   state.modules = data.modules;
   state.prefix = data.prefix;
   renderModules();
@@ -800,6 +847,7 @@ async function pageAction(m, widget, value) {
     method: "POST",
     body: { id: widget.id, value },
   });
+  modulesAt = 0; // an action may load or unload modules
   if (state.current !== m) return;
 
   if (state.moduleData) state.moduleData.page = data.sections;
@@ -811,6 +859,34 @@ async function pageAction(m, widget, value) {
 }
 
 let widgetSeq = 0;
+
+// Error of a control: `node` shakes, the message is shown
+const failWith = (node) => (err) => {
+  shake(node);
+  handleError(err);
+};
+
+// Switch that saves itself with `save(checked)`; turned back if it fails
+function bindSwitch(input, row, save) {
+  input.addEventListener("change", () => {
+    haptic.impact("light");
+    input.disabled = true;
+    save(input.checked).catch((err) => {
+      input.checked = !input.checked;
+      input.disabled = false;
+      failWith(row)(err);
+    });
+  });
+}
+
+// Button of a page widget (button or list item) without a value
+function bindPageButton(button, shakeNode, m, w) {
+  button.addEventListener("click", async () => {
+    if (w.confirm && !(await confirmAction(w.confirm))) return;
+    haptic.impact("medium");
+    withBusy(button, () => pageAction(m, w, null)).catch(failWith(shakeNode));
+  });
+}
 
 function labelBlock(text, doc, forId) {
   return el(
@@ -855,14 +931,7 @@ function renderWidget(m, w) {
     );
     if (w.action) {
       const action = el("button", { class: "item-action", type: "button", text: w.action });
-      action.addEventListener("click", async () => {
-        if (w.confirm && !(await confirmAction(w.confirm))) return;
-        haptic.impact("medium");
-        withBusy(action, () => pageAction(m, w, null)).catch((err) => {
-          shake(row);
-          handleError(err);
-        });
-      });
+      bindPageButton(action, row, m, w);
       row.append(action);
     }
     return row;
@@ -877,16 +946,7 @@ function renderWidget(m, w) {
       if (e.target === input || e.target.tagName === "LABEL") return; // native
       input.click();
     });
-    input.addEventListener("change", () => {
-      haptic.impact("light");
-      input.disabled = true;
-      pageAction(m, w, input.checked).catch((err) => {
-        input.checked = !input.checked;
-        input.disabled = false;
-        shake(row);
-        handleError(err);
-      });
-    });
+    bindSwitch(input, row, (checked) => pageAction(m, w, checked));
     return row;
   }
 
@@ -901,8 +961,7 @@ function renderWidget(m, w) {
       pageAction(m, w, select.value).catch((err) => {
         select.value = w.value;
         select.disabled = false;
-        shake(row);
-        handleError(err);
+        failWith(row)(err);
       });
     });
     return row;
@@ -911,14 +970,7 @@ function renderWidget(m, w) {
   if (w.type === "button") {
     const style = w.style && w.style !== "default" ? " " + w.style : "";
     const button = el("button", { class: "row action" + style, type: "button", "data-wid": w.id, text: w.label });
-    button.addEventListener("click", async () => {
-      if (w.confirm && !(await confirmAction(w.confirm))) return;
-      haptic.impact("medium");
-      withBusy(button, () => pageAction(m, w, null)).catch((err) => {
-        shake(button);
-        handleError(err);
-      });
-    });
+    bindPageButton(button, button, m, w);
     return button;
   }
 
@@ -953,10 +1005,7 @@ function renderWidget(m, w) {
     const submit = async () => {
       if (w.confirm && !(await confirmAction(w.confirm))) return;
       return withBusy(save, () => pageAction(m, w, field.value))
-        .catch((err) => {
-          shake(box);
-          handleError(err);
-        })
+        .catch(failWith(box))
         .finally(refresh);
     };
 
@@ -1029,16 +1078,7 @@ function renderOption(m, opt) {
       ),
       input
     );
-    input.addEventListener("change", () => {
-      haptic.impact("light");
-      input.disabled = true;
-      saveOption(m, opt, input.checked ? "True" : "False", node).catch((err) => {
-        input.checked = !input.checked;
-        input.disabled = false;
-        shake(node);
-        handleError(err);
-      });
-    });
+    bindSwitch(input, node, (checked) => saveOption(m, opt, checked ? "True" : "False", node));
     return node;
   }
 
@@ -1089,10 +1129,7 @@ function renderOption(m, opt) {
   };
   const submit = (value) =>
     withBusy(value === null ? reset : save, () => saveOption(m, opt, value, node))
-      .catch((err) => {
-        shake(node);
-        handleError(err);
-      })
+      .catch(failWith(node))
       .finally(refresh);
 
   save.addEventListener("click", () => submit(field.value));
@@ -1115,12 +1152,22 @@ async function unloadModule() {
   await api("/api/modules/unload", { method: "POST", body: { name: m.class } });
   toast(t("module.unloaded", { name: m.name }));
   state.modules = state.modules.filter((x) => x !== m);
+  renderModules();
+  modulesAt = 0; // the tab fetches the real list
   selectTab("modules");
 }
 
 /* ---------------------------------------------------------------- logs */
 
-const fetchLogs = () => api(`/api/logs?level=${state.logLevel}&limit=500`);
+// Every request gets a number: only the response of the latest one is shown,
+// so a late answer for the previous level doesn't replace the new one
+let logsSeq = 0;
+function fetchLogs() {
+  const seq = ++logsSeq;
+  return api(`/api/logs?level=${state.logLevel}&limit=500`).then((data) => ({ ...data, seq }));
+}
+const isCurrentLogs = (data) => data.seq === logsSeq && state.tab === "logs";
+const sameLine = (a, b) => a.time === b.time && a.level === b.level && a.text === b.text;
 
 function scrollLogsDown(smooth) {
   window.scrollTo({ top: document.body.scrollHeight, behavior: smooth && !reducedMotion ? "smooth" : "auto" });
@@ -1129,6 +1176,7 @@ function scrollLogsDown(smooth) {
 // `initial`: just opened or level changed, nothing to highlight.
 // Returns how many lines are new since the previous refresh
 function renderLogs(data, { initial = false, keepNew = false } = {}) {
+  const previous = state.logLines;
   state.logLines = data;
   const box = $("#logs");
 
@@ -1139,23 +1187,42 @@ function renderLogs(data, { initial = false, keepNew = false } = {}) {
 
   const seen = initial || keepNew ? Infinity : state.lastLogTime;
   let fresh = 0;
-  const lines = data.lines.map((line) => {
+  const lineNode = (line) => {
     const time = new Date(line.time * 1000).toLocaleTimeString([], { hour12: false });
     const node = el("p", { class: `log-line ${line.level}` }, el("time", { text: time }), line.text);
     if (seen && line.time > seen) {
       node.classList.add("new");
       node.style.setProperty("--i", fresh++);
+      // One-shot: the line stays still when the box is re-rendered
+      node.addEventListener("animationend", () => node.classList.remove("new"), { once: true });
     }
     return node;
-  });
-  box.replaceChildren(...lines);
+  };
+
+  // A refresh appends only new lines, if the shown ones are still there
+  // (the buffer is in order); the oldest are dropped to keep the limit
+  const last = previous && previous.lines.length && previous.lines[previous.lines.length - 1];
+  let at = -1;
+  if (!initial && !keepNew && last && $$(".log-line", box).length === previous.lines.length) {
+    for (let i = data.lines.length - 1; i >= 0 && at < 0; i--) if (sameLine(data.lines[i], last)) at = i;
+  }
+
+  if (at >= 0) {
+    box.append(...data.lines.slice(at + 1).map(lineNode));
+    const extra = previous.lines.length - (at + 1);
+    for (let i = 0; i < extra; i++) box.firstElementChild.remove();
+  } else {
+    box.replaceChildren(...data.lines.map(lineNode));
+  }
   state.lastLogTime = Math.max(state.lastLogTime, data.lines[data.lines.length - 1].time);
   return fresh;
 }
 
 async function refreshLogs() {
-  replay($("#logs-refresh"), "spin");
-  const fresh = renderLogs(await fetchLogs());
+  replay($("#logs-refresh"), "spin", $("#logs-refresh svg"));
+  const data = await fetchLogs();
+  if (!isCurrentLogs(data)) return;
+  const fresh = renderLogs(data);
   scrollLogsDown(true);
   if (!fresh) toast(t("logs.no_new"));
 }
@@ -1166,7 +1233,9 @@ async function changeLevel(button) {
   state.logLevel = button.dataset.level;
   $$(".levels button").forEach((x) => x.setAttribute("aria-checked", String(x === button)));
   placePill($(".levels"), button);
-  renderLogs(await fetchLogs(), { initial: true });
+  const data = await fetchLogs();
+  if (!isCurrentLogs(data)) return;
+  renderLogs(data, { initial: true });
   fadeIn($("#logs"));
   scrollLogsDown(false);
 }

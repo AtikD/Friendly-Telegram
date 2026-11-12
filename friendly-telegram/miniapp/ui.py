@@ -49,7 +49,9 @@ Pages are declarative on purpose: modules don't inject HTML or JS into the
 panel, so a module can't break it or the theme, and the panel stays owner-only.
 """
 
+import asyncio
 import inspect
+import time
 
 
 class UIError(Exception):
@@ -159,21 +161,47 @@ def button(id, label, on_click, style="default", confirm=None):
 # ---------------------------------------------------------------- page helpers
 
 _names = {}
+# Failed lookups: id -> time. Retried after `_MISS_TTL`, not on every render,
+# because pages are rendered again on every request
+_misses = {}
+_MISS_TTL = 10 * 60
 
 
 async def name_of(client, entity_id):
     """Display name of a user or chat for lists on pages, cached. Falls back
     to the id: an entity may be unknown to the session"""
+    import telethon
+
     entity_id = int(entity_id)
-    if entity_id not in _names:
-        try:
-            import telethon
+    if entity_id in _names:
+        return _names[entity_id]
 
-            _names[entity_id] = telethon.utils.get_display_name(await client.get_entity(entity_id)) or str(entity_id)
-        except Exception:
-            return str(entity_id)  # not cached: may resolve later
+    failed = _misses.get(entity_id)
+    if failed is not None and time.monotonic() - failed < _MISS_TTL:
+        return str(entity_id)
 
+    try:
+        entity = await client.get_entity(entity_id)
+    except Exception:
+        _misses[entity_id] = time.monotonic()
+        return str(entity_id)
+
+    _misses.pop(entity_id, None)
+    _names[entity_id] = telethon.utils.get_display_name(entity) or str(entity_id)
     return _names[entity_id]
+
+
+async def names_of(client, entity_ids):
+    """Names of many users or chats (see `name_of`), looked up concurrently.
+    Returns a list in the order of `entity_ids`::
+
+        for user, name in zip(users, await ui.names_of(self._client, users)):
+            ...
+    """
+    entity_ids = [int(i) for i in entity_ids]
+    unique = list(dict.fromkeys(entity_ids))
+    names = dict(zip(unique, await asyncio.gather(*(name_of(client, i) for i in unique))))
+    return [names[i] for i in entity_ids]
 
 
 async def resolve_user(
@@ -199,6 +227,7 @@ async def resolve_user(
     if not isinstance(entity, telethon.tl.types.User):
         raise UIError(not_user.format(value))
 
+    _misses.pop(entity.id, None)
     _names[entity.id] = telethon.utils.get_display_name(entity) or str(entity.id)
     return entity
 

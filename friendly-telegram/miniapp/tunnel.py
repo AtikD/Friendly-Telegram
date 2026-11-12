@@ -33,7 +33,10 @@ import shutil
 
 logger = logging.getLogger(__name__)
 
-URL_RE = re.compile(r"https://[-a-z0-9]+\.trycloudflare\.com")
+# Url of the tunnel. `api.trycloudflare.com` is the service which creates
+# quick tunnels: cloudflared prints it in errors like
+# `failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel"`
+URL_RE = re.compile(r"https://(?!api\.)[-a-z0-9]+\.trycloudflare\.com")
 
 # Running cloudflared processes. Restart of the userbot replaces the process
 # with `os.execl`, which doesn't kill children, so they are killed explicitly
@@ -120,7 +123,7 @@ class CloudflareTunnel:
             code = self._proc.returncode if self._proc is not None else None
             logger.debug(f"cloudflared exited with code {code}, restarting in {delay}s")
             await asyncio.sleep(delay)
-            logger.warning(f"cloudflared exited (code {code}), restarted it after {delay}s")
+            logger.warning(f"cloudflared exited (code {code}), restarting it after a {delay}s pause")
             delay = min(delay * 2, 300)
 
     async def _run_once(self):
