@@ -257,7 +257,11 @@ button.row { cursor: pointer; }
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--accent);
+  white-space: nowrap;
 }
+
+/* "412d 01:02:03" is 13 characters: smaller, so it stays on one line at 320px */
+.uptime.days { font-size: clamp(32px, 11vw, 56px); }
 
 .hero-caption { margin: 6px 0 0; color: var(--hint); font-size: 14px; display: flex; align-items: center; gap: 8px; }
 
@@ -356,6 +360,9 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
   border-radius: 8px;
   font-size: 17px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+  /* An icon longer than one emoji is clipped by the box, not by the server */
+  overflow: hidden;
+  overflow: clip;
 }
 
 .module-name .module-icon { width: 34px; height: 34px; font-size: 19px; margin-right: 10px; vertical-align: -6px; }
@@ -378,8 +385,13 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 .switch-row .doc, .select-row .doc { margin-bottom: 0; }
 /* 16px at least: iOS zooms the page into a field with a smaller font */
 .option input, .option textarea { background: var(--bg); font-size: 16px; }
+/* A huge value (a list of 120 chat ids) grows to ~8 lines, then scrolls */
+.option textarea { max-height: calc(8 * 1.4em + 20px); overflow-y: auto; }
 .option .mono, .option textarea.mono { font-family: var(--mono); }
 .option .default { margin: 6px 0 0; color: var(--hint); font-size: 13px; overflow-wrap: anywhere; }
+/* "Default: …" keeps one line; the full value is in the title and opens on a tap */
+.default-value { display: inline-block; max-width: 100%; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.default-value.open { white-space: normal; overflow-wrap: anywhere; }
 
 .opt-actions { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
 /* Compact: "Сохранить" + "Сбросить" must fit one line on a 320px screen */
@@ -606,6 +618,13 @@ body.has-bottom-bar .bottom-bar { display: flex; }
   color: var(--bg);
   font-size: 15px;
   overflow-wrap: anywhere;
+  white-space: pre-line;
+  /* A module's exception may be long: 4 lines, a tap shows all (app.js) */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
   z-index: 5;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
   /* Always in the tree: a status region that appears from display: none
@@ -620,6 +639,7 @@ body.has-bottom-bar .bottom-bar { display: flex; }
 body.has-bottom-bar .toast { bottom: calc(var(--bar-height) + 12px + env(safe-area-inset-bottom)); }
 
 .toast.error { background: var(--danger-fill); color: #fff; }
+.toast.expanded { display: block; -webkit-line-clamp: none; line-clamp: none; max-height: 60vh; overflow-y: auto; }
 
 /* Pressed rows: a state, not motion, so also with reduced motion */
 button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12%, transparent); }

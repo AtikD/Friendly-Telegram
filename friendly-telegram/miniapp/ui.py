@@ -51,6 +51,7 @@ panel, so a module can't break it or the theme, and the panel stays owner-only.
 
 import asyncio
 import inspect
+import math
 import time
 
 
@@ -81,13 +82,19 @@ def section(*items, title=None, note=None):
 def text(value, hint=False, mono=False):
     """Paragraph of plain text (`hint` makes it secondary, `mono` is for
     code and its output)"""
-    return _widget("text", text=str(value), hint=bool(hint), mono=bool(mono))
+    return _widget("text", text=_str(value), hint=bool(hint), mono=bool(mono))
+
+
+def _str(value):
+    """Text of a value; None (e.g. an unset DB key) is empty, not "None" """
+    return "" if value is None else str(value)
 
 
 def row(label, value="", url=None, module=None):
     """Read-only `label: value` row. `url` makes it a link, `module` (class
-    name, e.g. "HelpMod") opens that module in the panel"""
-    return _widget("row", label=str(label), value=str(value), url=url, module=module)
+    name, e.g. "HelpMod") opens that module in the panel. An empty or None
+    value is shown as a dash"""
+    return _widget("row", label=str(label), value=_str(value), url=url, module=module)
 
 
 def item(id, title, subtitle=None, action=None, on_action=None, confirm=None):
@@ -156,7 +163,7 @@ def select(id, label, value, options, on_change, doc=None):
         for o in options
     ]
     return _widget(
-        "select", id=id, label=str(label), value=str(value), options=normalized, doc=doc, _callback=on_change
+        "select", id=id, label=str(label), value=_str(value), options=normalized, doc=doc, _callback=on_change
     )
 
 
@@ -324,11 +331,20 @@ def coerce(widget, value):
         raise UIError("Too long: at most {limit} characters", limit=widget["max_length"])
 
     if widget.get("kind") == "number":
+        text = value.strip()
+        # A whole number is parsed as int: through float, big ones (an int64
+        # limit, an id) would silently lose their last digits
         try:
-            number = float(value.strip())
+            return int(text)
+        except ValueError:
+            pass
+        try:
+            number = float(text)
         except ValueError:
             raise UIError("Enter a number")
-        return int(number) if number.is_integer() and "." not in value else number
+        if not math.isfinite(number):
+            raise UIError("Enter a number")
+        return int(number) if number.is_integer() and "." not in text else number
 
     return value
 

@@ -543,7 +543,9 @@ class MiniApp:
                     ],
                     "config": len(config) if config else 0,
                     "page": callable(getattr(module, "miniapp_page", None)),
-                    "icon": str(getattr(module, "miniapp_icon", "") or "")[:4],
+                    # An emoji may take several code points (👨‍👩‍👧‍👦 is 7):
+                    # the limit only stops garbage, the icon box clips the rest
+                    "icon": str(getattr(module, "miniapp_icon", "") or "")[:16],
                 }
             )
 
@@ -610,6 +612,9 @@ class MiniApp:
             "kind": _kind(default, value),
             "value": _show(value),
             "default": _show(default),
+            # None is shown as "not set": "None" in `value` may be a string
+            "unset": value is None,
+            "default_unset": default is None,
         }
         if doc is not None:
             option["doc"] = doc

@@ -97,6 +97,7 @@ const I18N = {
     "config.on": "on",
     "config.off": "off",
     "config.empty": "empty",
+    "config.not_set": "not set",
     "config.as_text": "Edit as text",
     "config.as_typed": "Use the switch / field",
     "config.literal": "Python literal: 'text', 10, True, [1, 2]",
@@ -174,6 +175,7 @@ const I18N = {
     "config.on": "вкл",
     "config.off": "выкл",
     "config.empty": "пусто",
+    "config.not_set": "не задано",
     "config.as_text": "Как текст",
     "config.as_typed": "Обычный режим",
     "config.literal": "Литерал Python: 'текст', 10, True, [1, 2]",
@@ -227,7 +229,8 @@ function applyLanguage(code) {
 
   // Re-render what was built from data, without new requests
   if (state.status) renderStatus(state.status);
-  if (state.modules.length) renderModules();
+  // Once rendered, also with no modules: the empty list texts are translated
+  if (modulesKey !== null) renderModules();
   if (state.current) {
     renderModuleHead(state.current);
     if (state.moduleData) renderModuleData(state.current, state.moduleData);
@@ -450,6 +453,7 @@ function toast(text, isError = false) {
   clearTimeout(toastTimer);
   clearTimeout(toastLeaveTimer);
   node.classList.toggle("error", isError);
+  node.classList.remove("expanded");
   const show = () => {
     node.textContent = text;
     node.classList.add("shown");
@@ -465,9 +469,19 @@ function toast(text, isError = false) {
   haptic.notify(isError ? "error" : "success");
 }
 
+// A long toast (a module's exception) is cut to a few lines: a tap shows
+// all of it and keeps it on screen a while longer
+function expandToast() {
+  const node = $("#toast");
+  if (!node.classList.contains("shown") || node.scrollHeight <= node.clientHeight) return;
+  node.classList.add("expanded");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 10000);
+}
+
 function hideToast() {
   const node = $("#toast");
-  node.classList.remove("shown");
+  node.classList.remove("shown", "expanded");
   toastLeaveTimer = setTimeout(() => (node.textContent = ""), 180); // after the fade out
 }
 
@@ -693,6 +707,8 @@ function tickUptime() {
   if (!state.uptimeAt) return;
   const seconds = state.uptimeBase + Math.floor((Date.now() - state.uptimeAt) / 1000);
   $("#uptime-value").textContent = formatUptime(seconds);
+  // With days ("412d 01:02:03") a smaller size keeps it on one line at 320px
+  $("#uptime").classList.toggle("days", seconds >= 86400);
 }
 
 // Fill a placeholder: only the first time it leaves the skeleton, with
@@ -824,9 +840,10 @@ function moduleIcon(m) {
   return m.icon ? el("span", { class: "module-icon", text: m.icon }) : null;
 }
 
-// Own element, so a too long name is cut with an ellipsis (see .module-row)
+// Own element, so a too long name is cut with an ellipsis (see .module-row).
+// dir="auto": an Arabic or Hebrew name is cut at its end, not its start
 function moduleName(text) {
-  return el("span", { class: "name", text });
+  return el("span", { class: "name", dir: "auto", text });
 }
 
 function renderModules() {
@@ -1000,10 +1017,15 @@ function renderModuleData(m, data) {
 function renderPage(m, sections) {
   const nodes = [];
   for (const section of sections) {
+    const items = section.items.map((widget) => renderWidget(m, widget)).filter(Boolean);
+    if (!items.length) {
+      // Nothing in it (e.g. no rules yet): its note is the empty state, no
+      // title over an empty block; without a note the section isn't shown
+      if (section.note) nodes.push(el("div", { class: "group" }, el("p", { class: "empty", text: section.note })));
+      continue;
+    }
     if (section.title) nodes.push(el("h2", { class: "group-title", text: section.title }));
-    const group = el("div", { class: "group" });
-    for (const widget of section.items) group.append(renderWidget(m, widget));
-    nodes.push(group);
+    nodes.push(el("div", { class: "group" }, ...items));
     if (section.note) nodes.push(el("p", { class: "note", text: section.note }));
   }
   $("#md-page").replaceChildren(...nodes);
@@ -1029,6 +1051,8 @@ async function pageAction(m, widget, value, ready) {
 }
 
 let widgetSeq = 0;
+// Shown for an empty value or title of a page widget
+const EMPTY_VALUE = "—";
 
 // Error of a control: `node` shakes, the message is shown
 const failWith = (node) => (err) => {
@@ -1073,6 +1097,7 @@ function renderWidget(m, w) {
   const id = `w-${++widgetSeq}`;
 
   if (w.type === "text") {
+    if (!w.text.trim()) return null; // a blank line would be an empty stripe
     return el("p", { class: "page-text" + (w.hint ? " hint" : "") + (w.mono ? " mono" : ""), text: w.text });
   }
 
@@ -1091,7 +1116,9 @@ function renderWidget(m, w) {
       "div",
       { class: "row" },
       el("span", { text: w.label }),
-      w.url ? el("a", { href: w.url, target: "_blank", rel: "noopener", text: w.value || w.url }) : el("span", { text: w.value })
+      w.url
+        ? el("a", { href: w.url, target: "_blank", rel: "noopener", text: w.value || w.url })
+        : el("span", { text: w.value || EMPTY_VALUE }) // unset, not a blank
     );
   }
 
@@ -1099,7 +1126,7 @@ function renderWidget(m, w) {
     const row = el(
       "div",
       { class: "row item-row", "data-wid": w.id },
-      el("span", { class: "label" }, el("span", { text: w.title }), w.subtitle ? el("span", { class: "doc", text: w.subtitle }) : null)
+      el("span", { class: "label" }, el("span", { text: w.title || EMPTY_VALUE }), w.subtitle ? el("span", { class: "doc", text: w.subtitle }) : null)
     );
     if (w.action) {
       const action = el("button", { class: "item-action", type: "button", text: w.action });
@@ -1125,6 +1152,13 @@ function renderWidget(m, w) {
   if (w.type === "select") {
     const select = el("select", { id });
     for (const o of w.options) select.append(el("option", { value: o.value, text: o.label }));
+    // A value that isn't an option (unset, or the option is gone) is shown
+    // as a disabled entry instead of a blank select; no options: "empty"
+    if (!w.options.some((o) => o.value === w.value)) {
+      const label = w.options.length ? w.value || EMPTY_VALUE : t("config.empty");
+      select.prepend(el("option", { value: w.value, text: label, disabled: true }));
+    }
+    select.disabled = !w.options.length;
     select.value = w.value;
     const row = el("div", { class: "row select-row", "data-wid": w.id }, labelBlock(w.label, w.doc, id), select);
     select.addEventListener("change", () => {
@@ -1200,11 +1234,25 @@ function renderWidget(m, w) {
 /* ---------------------------------------------------------------- config */
 
 const showDefault = (opt) =>
-  opt.kind === "bool"
-    ? t(opt.default === "True" ? "config.on" : "config.off")
-    : opt.default === ""
-      ? t("config.empty")
-      : opt.default;
+  opt.default_unset
+    ? t("config.not_set")
+    : opt.kind === "bool"
+      ? t(opt.default === "True" ? "config.on" : "config.off")
+      : opt.default === ""
+        ? t("config.empty")
+        : opt.default;
+
+// "Default: …" on one line, cut with an ellipsis (a list of 120 chat ids);
+// the full value is in the title and opens with a tap
+function defaultValue(opt) {
+  const text = t("config.default", { value: showDefault(opt) });
+  return el("span", {
+    class: "default-value",
+    title: text,
+    text,
+    onclick: (e) => e.currentTarget.classList.toggle("open"),
+  });
+}
 
 // `ready`: as in pageAction
 async function saveOption(m, opt, value, node, ready) {
@@ -1254,7 +1302,7 @@ function renderOption(m, opt) {
         { class: "label" },
         el("label", { for: id, text: opt.key }),
         opt.doc ? el("span", { class: "doc", text: opt.doc }) : null,
-        el("span", { class: "doc" }, t("config.default", { value: showDefault(opt) }) + " · ", modeLink)
+        el("span", { class: "doc" }, defaultValue(opt), " · ", modeLink)
       ),
       input
     );
@@ -1276,8 +1324,10 @@ function renderOption(m, opt) {
     field.value = opt.value;
   } else {
     field = el("textarea", { id, rows: "1", spellcheck: "false", class: kind === "raw" ? "mono" : undefined });
-    // A string switched to raw mode is shown as a literal: "text"
-    field.value = kind === "raw" && opt.kind === "str" ? JSON.stringify(opt.value) : opt.value;
+    // A string switched to raw mode is shown as a literal: "text". An unset
+    // (None) value is an empty field saying "not set", typed as a literal
+    field.value = opt.unset ? "" : kind === "raw" && opt.kind === "str" ? JSON.stringify(opt.value) : opt.value;
+    if (opt.unset) field.placeholder = t("config.not_set");
     autoGrow(field);
   }
   const initial = field.value;
@@ -1298,7 +1348,8 @@ function renderOption(m, opt) {
     el(
       "p",
       { class: "default", id: `${id}-default` },
-      t("config.default", { value: showDefault(opt) }) + (kind === "raw" ? " · " + t("config.literal") : ""),
+      defaultValue(opt),
+      kind === "raw" ? " · " + t("config.literal") : null,
       modeText ? " · " : null,
       modeLink
     ),
@@ -1470,6 +1521,7 @@ function init() {
   $("#module-search").addEventListener("input", () => renderModules());
   $("#md-unload").addEventListener("click", () => unloadModule().catch(handleError));
   $("#logs-refresh").addEventListener("click", () => refreshLogs().catch(handleError));
+  $("#toast").addEventListener("click", expandToast);
   $("#language").addEventListener("change", (e) => setLanguage(e.target.value).catch(handleError));
   $$(".levels button").forEach((b) => b.addEventListener("click", () => changeLevel(b).catch(handleError)));
   rovingKeys($(".tabs"), (b) => selectTab(b.dataset.tab, { keyboard: true }));
