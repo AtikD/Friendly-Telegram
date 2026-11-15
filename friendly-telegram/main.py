@@ -47,7 +47,7 @@ from .dispatcher import CommandDispatcher
 from .miniapp import MiniApp
 from .translations.core import Translator
 
-__version__ = (3, 2, 0)
+__version__ = (3, 3, 0)
 
 # Repo root: sessions, `api_token.txt` and the database live here
 BASE_DIR = os.path.dirname(utils.get_base_dir())

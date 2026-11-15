@@ -1,6 +1,6 @@
 [project]
 name = "friendly-telegram"
-version = "3.2.0"
+version = "3.3.0"
 description = "GeekTG — Telegram userbot based on Telethon, for VPS"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
