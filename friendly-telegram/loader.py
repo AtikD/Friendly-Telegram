@@ -26,6 +26,7 @@ import importlib.util
 import inspect
 import logging
 import os
+import shutil
 import sys
 import json
 
@@ -91,9 +92,82 @@ LAYOUT_SWITCH = str.maketrans(ru_keys + en_keys, en_keys + ru_keys)
 
 
 LOADED_MODULES_DIR = os.path.join(utils.get_base_dir(), "loaded_modules")
-
 if not os.path.isdir(LOADED_MODULES_DIR):
     os.mkdir(LOADED_MODULES_DIR, mode=0o755)
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)  # signal 0 only checks that the process exists
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # exists, but belongs to another user
+
+    return True
+
+
+def _packages_dir() -> str:
+    """Third-party package modules (archives) are unpacked here: a package
+    needs real files, its submodules are imported from disk, maybe lazily.
+    Nothing in it outlives the process. Each process has its own folder (a
+    `--setup` or a second checkout run must not wipe the running bot's
+    files), `os.execl` restart keeps the pid, so the own folder is cleared
+    too, and the folders of dead processes are removed"""
+    root = os.path.join(LOADED_MODULES_DIR, ".packages")
+    if os.path.isdir(root):
+        for name in os.listdir(root):
+            if not name.isdigit() or int(name) == os.getpid() or not _pid_alive(int(name)):
+                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+
+    return os.path.join(root, str(os.getpid()))
+
+
+PACKAGES_DIR = _packages_dir()
+
+
+def is_package(path: str) -> bool:
+    """A module may be a folder with `__init__.py` (a package)"""
+    return os.path.isfile(os.path.join(path, "__init__.py"))
+
+
+def find_modules(directory: str) -> list:
+    """Modules of a folder: `name.py` files and `name/` packages. Names
+    starting with "_" or "." are skipped, they are helpers of other modules"""
+    found = []
+    for name in sorted(os.listdir(directory)):
+        path = os.path.join(directory, name)
+        if name[0] in "_.":
+            continue
+
+        if (len(name) > 3 and name.endswith(".py") and os.path.isfile(path)) or is_package(path):
+            found.append(path)
+
+    return found
+
+
+def remove_saved(cls_name: str) -> None:
+    """Remove the copy of a module in `loaded_modules` (`use_fs_for_modules`):
+    `Name.py` or the `Name/` package"""
+    path = os.path.join(LOADED_MODULES_DIR, cls_name)
+    if os.path.isfile(path + ".py"):
+        os.remove(path + ".py")
+        logging.debug(f"Removed {cls_name} file")
+
+    if is_package(path):
+        shutil.rmtree(path)
+        logging.debug(f"Removed {cls_name} package")
+
+
+def module_spec(module_name: str, path: str):
+    """Import spec of a module file or a package folder. A package gets
+    `__path__`, so `from . import helpers` finds its other files"""
+    if os.path.isdir(path):
+        return importlib.util.spec_from_file_location(
+            module_name, os.path.join(path, "__init__.py"), submodule_search_locations=[path]
+        )
+
+    return importlib.util.spec_from_file_location(module_name, path)
 
 
 def translatable_docstring(cls):
@@ -243,38 +317,33 @@ class Modules:
         """Load all modules in the module directory"""
 
         if not mods:
-            mods = [
-                os.path.join(utils.get_base_dir(), MODULES_NAME, mod)
-                for mod in filter(
-                    lambda x: (len(x) > 3 and x[-3:] == ".py" and x[0] != "_"),
-                    os.listdir(os.path.join(utils.get_base_dir(), MODULES_NAME)),
-                )
-            ]
+            mods = find_modules(os.path.join(utils.get_base_dir(), MODULES_NAME))
 
             if use_fs_for_modules():
-                mods += [
-                    os.path.join(LOADED_MODULES_DIR, mod)
-                    for mod in filter(
-                        lambda x: (len(x) > 3 and x[-3:] == ".py" and x[0] != "_"),
-                        os.listdir(LOADED_MODULES_DIR),
-                    )
-                ]
+                mods += find_modules(LOADED_MODULES_DIR)
 
         logging.debug(mods)
 
         for mod in mods:
             try:
-                module_name = (
-                    f"{__package__}.{MODULES_NAME}.{os.path.basename(mod)[:-3]}"
-                )
+                name = os.path.basename(mod.rstrip(os.sep))
+                if not os.path.isdir(mod):
+                    name = name[:-3]
+
+                module_name = f"{__package__}.{MODULES_NAME}.{name}"
                 logging.debug(module_name)
-                spec = importlib.util.spec_from_file_location(module_name, mod)
+                spec = module_spec(module_name, mod)
                 self.register_module(spec, module_name)
             except BaseException as e:
                 logging.exception(f"Failed to load module %s due to {e}:", mod)
 
     def register_module(self, spec, module_name, origin="<file>"):
         """Register single module from importlib spec"""
+
+        # Files of the previous version of a package: `from . import x` would
+        # take them from `sys.modules` instead of the new files
+        for name in [name for name in sys.modules if name.startswith(module_name + ".")]:
+            del sys.modules[name]
 
         module = importlib.util.module_from_spec(spec)
         sys.modules[
@@ -285,6 +354,11 @@ class Modules:
 
         for key, value in vars(module).items():
             if key.endswith("Mod") and isinstance(value, type) and issubclass(value, Module):
+                if value.__module__.startswith(module_name + "."):
+                    # The class lives in a file of the package: the module
+                    # is still known (unload, DB of the loader) by the package
+                    value.__module__ = module_name
+
                 ret = value()
 
         if ret is None:
@@ -300,14 +374,21 @@ class Modules:
 
         cls_name = ret.__class__.__name__
 
-        if use_fs_for_modules():
-            path = os.path.join(LOADED_MODULES_DIR, f"{cls_name}.py")
+        if use_fs_for_modules() and origin == "<string>":
+            # A module loaded again is a new version: the saved one is replaced
+            path = os.path.join(LOADED_MODULES_DIR, cls_name)
+            remove_saved(cls_name)
 
-            if not os.path.isfile(path) and origin == "<string>":
-                with open(path, "w") as f:
+            if spec.submodule_search_locations:
+                shutil.copytree(
+                    spec.submodule_search_locations[0], path,
+                    ignore=shutil.ignore_patterns("__pycache__"),
+                )
+            else:
+                with open(path + ".py", "w") as f:
                     f.write(spec.loader.data.decode("utf-8"))
 
-                logging.debug(f"Saved {cls_name} to file")
+            logging.debug(f"Saved {cls_name} to file")
 
         return ret
 
@@ -525,13 +606,8 @@ class Modules:
             if classname in (module.name, module.__class__.__name__):
                 worked += [module.__module__]
 
-                name = module.__class__.__name__
                 if use_fs_for_modules():
-                    path = os.path.join(LOADED_MODULES_DIR, f"{name}.py")
-
-                    if os.path.isfile(path):
-                        os.remove(path)
-                        logging.debug(f"Removed {name} file")
+                    remove_saved(module.__class__.__name__)
 
                 logging.debug("Removing module for unload %r", module)
                 self.modules.remove(module)

@@ -20,12 +20,15 @@ import asyncio
 import functools
 import importlib
 import inspect
+import io
 import logging
+import os
 import re
 import shutil
 import sys
 import urllib
 import uuid
+import zipfile
 from importlib.abc import SourceLoader
 from importlib.machinery import ModuleSpec
 import telethon
@@ -52,6 +55,9 @@ GIT_REGEX = re.compile(
 HTTP_TIMEOUT = 30
 # One `uv pip install` at a time: modules are loaded concurrently on start
 _requirements_lock = asyncio.Lock()
+# Limits of a module archive: a module is code, not a data dump
+MAX_ARCHIVE_FILES = 1000
+MAX_ARCHIVE_SIZE = 50 * 2**20
 
 
 async def http_get(url: str) -> requests.Response:
@@ -123,6 +129,63 @@ class StringLoader(
         return self.data
 
 
+class ArchiveError(Exception):
+    """A module archive that can't be loaded, the text is for the owner"""
+
+
+def is_zip(data: bytes) -> bool:
+    return data[:4] == b"PK\x03\x04"
+
+
+def extract_package(data: bytes, dest: str) -> None:
+    """Unpack a module archive (zip) into `dest`, which becomes the package.
+
+    The archive holds the package itself: `__init__.py` at the top, or one
+    folder with `__init__.py` (a zipped folder, a GitHub "Download ZIP")"""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as e:
+        raise ArchiveError("Broken zip archive") from e
+
+    with archive:
+        files = {}
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+
+            parts = info.filename.replace("\\", "/").split("/")
+            # No absolute paths, drives or `..`: nothing may land outside `dest`
+            if info.filename.startswith(("/", "\\")) or ":" in parts[0] or any(p in ("", ".", "..") for p in parts):
+                raise ArchiveError(f"Unsafe path in the archive: {info.filename}")
+
+            if "__pycache__" not in parts:
+                files["/".join(parts)] = info
+
+        if len(files) > MAX_ARCHIVE_FILES:
+            raise ArchiveError(f"Too many files in the archive (over {MAX_ARCHIVE_FILES})")
+
+        if sum(info.file_size for info in files.values()) > MAX_ARCHIVE_SIZE:
+            raise ArchiveError(f"The archive unpacks to over {MAX_ARCHIVE_SIZE // 2**20} MB")
+
+        root = ""
+        if "__init__.py" not in files:
+            tops = {name.split("/")[0] for name in files}
+            if len(tops) != 1 or f"{next(iter(tops))}/__init__.py" not in files:
+                raise ArchiveError("No __init__.py in the archive: a module archive holds one package")
+
+            root = next(iter(tops)) + "/"
+
+        for name, info in files.items():
+            if not name.startswith(root):
+                continue
+
+            path = os.path.join(dest, *name[len(root):].split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            # Sizes were checked from the header, reading stops there too
+            with archive.open(info) as src, open(path, "wb") as out:
+                shutil.copyfileobj(src, out)
+
+
 def unescape_percent(text):
     i = 0
     ln = len(text)
@@ -182,6 +245,8 @@ class LoaderMod(loader.Module):
         "preset_loaded": "<b>✅ Preset loaded</b>",
         "no_module": "<b>🚫 Module not available in repo.</b>",
         "no_file": "<b>🚫 File not found</b>",
+        "no_init": "<b>🚫 This folder is not a module: it has no __init__.py</b>",
+        "bad_archive": "Can't unpack the module archive, see the logs",
         "provide_module": "<b>⚠️ Provide a module to load</b>",
         "bad_unicode": "<b>🚫 Invalid Unicode formatting in module</b>",
         "load_failed": "<b>🚫 Loading failed. See logs for details</b>",
@@ -245,6 +310,8 @@ class LoaderMod(loader.Module):
     }
 
     strings_ru = {
+        "no_init": "<b>🚫 Эта папка не модуль: в ней нет __init__.py</b>",
+        "bad_archive": "Не удалось распаковать архив модуля, смотрите логи",
         "p_presets": "Пресет",
         "p_presets_note": "Набор модулей из репозитория, который загружается при запуске, как в .dlpreset. Ваши модули хранятся отдельно",
         "p_preset": "Сейчас",
@@ -500,6 +567,11 @@ class LoaderMod(loader.Module):
 
             r = await http_get(url)
 
+            if r.status_code == 404 and not urllib.parse.urlparse(module_name).netloc:
+                # A module of several files is a zip archive in the repo
+                url = self.config["MODULES_REPO"] + module_name + ".zip"
+                r = await http_get(url)
+
             if r.status_code == 404:
                 if message is not None:
                     await utils.answer(message, self.strings("no_module", message))
@@ -507,6 +579,9 @@ class LoaderMod(loader.Module):
                 return False
 
             r.raise_for_status()
+            if is_zip(r.content):
+                return await self.load_package(r.content, message, module_name, url)
+
             return await self.load_module(
                 r.content.decode("utf-8"), message, module_name, url
             )
@@ -520,8 +595,17 @@ class LoaderMod(loader.Module):
 
         if msg is None or msg.media is None:
             if args := utils.get_args(message):
+                path_ = os.path.abspath(os.path.expanduser(args[0]))
+                if os.path.isdir(path_):
+                    # A package on disk is loaded in place: edit, .loadmod again
+                    if not loader.is_package(path_):
+                        await utils.answer(message, self.strings("no_init", message))
+                        return
+
+                    await self.load_package_dir(path_, message, origin=path_)
+                    return
+
                 try:
-                    path_ = args[0]
                     with open(path_, "rb") as f:
                         doc = f.read()
                 except FileNotFoundError:
@@ -536,6 +620,10 @@ class LoaderMod(loader.Module):
 
         logger.debug("Loading external module...")
 
+        if is_zip(doc):
+            await self.load_package(doc, message, origin=path_ or "<string>")
+            return
+
         try:
             doc = doc.decode("utf-8")
         except UnicodeDecodeError:
@@ -547,9 +635,49 @@ class LoaderMod(loader.Module):
         else:
             await self.load_module(doc, message)
 
+    async def load_package(self, data: bytes, message, name=None, origin="<string>"):
+        """Load a module of several files from a zip archive"""
+        dest = os.path.join(loader.PACKAGES_DIR, uuid.uuid4().hex)
+        try:
+            await utils.run_sync(extract_package, data, dest)
+        except Exception as e:
+            shutil.rmtree(dest, ignore_errors=True)
+            if not isinstance(e, ArchiveError):
+                logger.exception("Can't unpack the module archive")
+                e = ArchiveError(self.strings("bad_archive", message))
+
+            logger.error(f"Module archive {name or origin} not loaded: {e}")
+            if message is not None:
+                await utils.answer(message, f"🚫 <b>{utils.escape_html(str(e))}</b>")
+
+            return False
+
+        ok = await self.load_package_dir(dest, message, name, origin)
+        if not ok:
+            shutil.rmtree(dest, ignore_errors=True)
+
+        return ok
+
+    async def load_package_dir(self, path: str, message, name=None, origin="<string>"):
+        """Load a package folder. Scopes, `# requires:` and `# meta` are read
+        from its `__init__.py`"""
+        try:
+            with open(os.path.join(path, "__init__.py"), encoding="utf-8") as f:
+                doc = f.read()
+        except UnicodeDecodeError:
+            if message is not None:
+                await utils.answer(message, self.strings("bad_unicode", message))
+
+            return False
+
+        return await self.load_module(doc, message, name, origin, package=path)
+
     async def load_module(
-        self, doc, message, name=None, origin="<string>", did_requirements=False
+        self, doc, message, name=None, origin="<string>", did_requirements=False, package=None
     ):
+        """Load a module from its source. With `package` (a folder with
+        `__init__.py`) the module is that package and `doc` is the source of
+        its `__init__.py`"""
         if re.search(r"# ?scope: ?ffmpeg", doc) and not shutil.which("ffmpeg"):
             if isinstance(message, Message):
                 await utils.answer(message, self.strings("ffmpeg_required"))
@@ -585,9 +713,20 @@ class LoaderMod(loader.Module):
 
         try:
             try:
-                spec = ModuleSpec(module_name, StringLoader(doc, origin), origin=origin)
+                if package is None:
+                    spec = ModuleSpec(module_name, StringLoader(doc, origin), origin=origin)
+                else:
+                    importlib.invalidate_caches()  # the folder may be new or changed
+                    spec = loader.module_spec(module_name, package)
+
                 instance = self.allmodules.register_module(spec, module_name, origin)
-            except ImportError:
+            except ImportError as e:
+                if package is not None and e.name == __package__:
+                    logger.error(
+                        "Inside a package module import the userbot with three dots: "
+                        "`from ... import loader, utils`"
+                    )
+
                 logger.info(
                     "Module loading failed, attemping dependency installation",
                     exc_info=True,
@@ -633,7 +772,7 @@ class LoaderMod(loader.Module):
                 importlib.invalidate_caches()
 
                 return await self.load_module(
-                    doc, message, name, origin, True
+                    doc, message, name, origin, True, package
                 )  # Try again
             except loader.LoadError as e:
                 if message:
@@ -798,7 +937,7 @@ class LoaderMod(loader.Module):
             urls = [
                 f["download_url"]
                 for f in files
-                if f["name"].endswith(".py") and f["type"] == "file"
+                if f["name"].endswith((".py", ".zip")) and f["type"] == "file"
             ]
         except Exception:
             logger.exception(f"Can't get the module list of {git_api}")
