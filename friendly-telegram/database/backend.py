@@ -127,6 +127,7 @@ class CloudBackend:
         # Write to a temporary file and atomically replace the database, so a
         # crash or a full disk in the middle of writing can't corrupt it.
         # The database holds the bot token, so it is readable only by owner
+        data = self._pretty(data)
         tmp = f"{self._db_path}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -134,6 +135,15 @@ class CloudBackend:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self._db_path)
+
+    @staticmethod
+    def _pretty(data):
+        # Human-readable file: indented, non-ASCII (Cyrillic, emoji) kept as is.
+        # Data that isn't valid JSON (legacy channel migration) is written raw
+        try:
+            return json.dumps(json.loads(data or "{}"), indent=2, ensure_ascii=False) + "\n"
+        except ValueError:
+            return data
 
     async def store_asset(self, message):
         if not self._assets:
