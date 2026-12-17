@@ -436,7 +436,7 @@ def main():  # noqa: C901
 
     panel = None
     if arguments.miniapp and clients:
-        panel = MiniApp(arguments.port)
+        panel = MiniApp(arguments.port, url=get_config_key("miniapp_url"))
         try:
             loop.run_until_complete(panel.start())
         except OSError:

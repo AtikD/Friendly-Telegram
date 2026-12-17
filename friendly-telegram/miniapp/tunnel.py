@@ -50,6 +50,21 @@ def find_cloudflared():
 
     local = os.path.expanduser("~/.local/bin/cloudflared")
     return local if os.access(local, os.X_OK) else None
+class OwnUrl:
+    """Own domain instead of a quick tunnel (`miniapp_url` in config.json):
+    a reverse proxy already serves this url from the local port, so there is
+    nothing to run. `register()` sets it in the menu button of each bot"""
+
+    def __init__(self, url):
+        self.url = url.rstrip("/")
+
+    def start(self):
+        logger.info(f"Mini app url: {self.url}")
+
+    async def stop(self):
+        pass
+
+
 
 
 def kill_all():

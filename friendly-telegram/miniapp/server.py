@@ -19,7 +19,8 @@
 """Telegram Mini App: control panel of the userbot inside its inline bot
 
 The server listens only on 127.0.0.1, the public HTTPS url is given by
-Cloudflare quick tunnel. Static files are public, but every `/api/` request
+Cloudflare quick tunnel or is an own domain (`miniapp_url` in config.json).
+Static files are public, but every `/api/` request
 must carry Telegram `initData` (header `Authorization: tma <initData>`):
 it is signed with the token of the userbot's bot, so it can't be forged.
 Only owners of the userbot get access.
@@ -47,7 +48,7 @@ from aiohttp import web
 
 from .. import log, utils
 from . import ui
-from .tunnel import CloudflareTunnel
+from .tunnel import CloudflareTunnel, OwnUrl
 
 logger = logging.getLogger(__name__)
 
@@ -231,10 +232,15 @@ class ApiError(Exception):
 
 
 class MiniApp:
-    def __init__(self, port, tunnel=None):
+    def __init__(self, port, tunnel=None, url=None):
+        """`url`: own https url of the panel, a quick tunnel is used without it"""
         self.port = port
         self.accounts = {}
-        self.tunnel = tunnel or CloudflareTunnel(port, self._on_url)
+        if url and not str(url).startswith("https://"):
+            logger.error("miniapp_url must start with https://, using a quick tunnel instead")
+            url = None
+
+        self.tunnel = tunnel or (OwnUrl(url) if url else CloudflareTunnel(port, self._on_url))
         self._runner = None
         # Strong references: the loop keeps only weak ones to running tasks
         self._tasks = set()
@@ -274,12 +280,13 @@ class MiniApp:
         task.add_done_callback(done)
         return task
 
-    @staticmethod
-    async def _cache_headers(request, response):
+    async def _cache_headers(self, request, response):
         # Static files change only with an update, and an update restarts
-        # the tunnel, which gives the panel a new origin with an empty cache
-        if request.path.startswith("/static/") and response.status == 200:
-            response.headers["Cache-Control"] = "max-age=3600"
+        # the tunnel, which gives the panel a new origin with an empty cache.
+        # An own domain stays the same, so there the browser has to revalidate
+        if request.path.startswith("/static/") and response.status in (200, 304):
+            own = isinstance(self.tunnel, OwnUrl)
+            response.headers["Cache-Control"] = "no-cache" if own else "max-age=3600"
 
     # ---------------------------------------------------------------- lifecycle
 
