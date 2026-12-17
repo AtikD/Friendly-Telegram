@@ -1,21 +1,3 @@
-#    Friendly Telegram (telegram userbot)
-#    Copyright (C) 2018-2022 The Authors
-
-#    This program is free software: you can redistribute it and/or modify
-#    it under the terms of the GNU Affero General Public License as published by
-#    the Free Software Foundation, either version 3 of the License, or
-#    (at your option) any later version.
-
-#    This program is distributed in the hope that it will be useful,
-#    but WITHOUT ANY WARRANTY; without even the implied warranty of
-#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-#    GNU Affero General Public License for more details.
-
-#    You should have received a copy of the GNU Affero General Public License
-#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-#    Modded by GeekTG Team
-
 """Cloudflare quick tunnel: public HTTPS url for the mini app without domain
 
 Telegram opens mini apps only via HTTPS with valid certificate. `cloudflared`
@@ -50,21 +32,6 @@ def find_cloudflared():
 
     local = os.path.expanduser("~/.local/bin/cloudflared")
     return local if os.access(local, os.X_OK) else None
-class OwnUrl:
-    """Own domain instead of a quick tunnel (`miniapp_url` in config.json):
-    a reverse proxy already serves this url from the local port, so there is
-    nothing to run. `register()` sets it in the menu button of each bot"""
-
-    def __init__(self, url):
-        self.url = url.rstrip("/")
-
-    def start(self):
-        logger.info(f"Mini app url: {self.url}")
-
-    async def stop(self):
-        pass
-
-
 
 
 def kill_all():
@@ -81,6 +48,21 @@ def kill_all():
 
 # On normal exit too (Ctrl+C, systemd stop without killing the whole cgroup)
 atexit.register(kill_all)
+
+
+class OwnUrl:
+    """Own domain instead of a quick tunnel (`miniapp_url` in config.json):
+    a reverse proxy already serves this url from the local port, so there is
+    nothing to run. `register()` sets it in the menu button of each bot"""
+
+    def __init__(self, url):
+        self.url = url.rstrip("/")
+
+    def start(self):
+        logger.info(f"Mini app url: {self.url}")
+
+    async def stop(self):
+        pass
 
 
 class CloudflareTunnel:

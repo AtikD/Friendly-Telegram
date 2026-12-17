@@ -102,7 +102,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .tabs {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
 }
 
@@ -334,22 +334,14 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 
 .search { margin-top: 8px; }
 
-/* A name never shares a narrow line with the badge and the count: when both
-   don't fit, the meta wraps under it (to the right), and only a name longer
+/* A name never shares a narrow line with the count: when both don't fit,
+   the meta wraps under it (to the right), and only a name longer
    than the whole row is cut with an ellipsis. The module page shows it in full */
 .module-row { flex-wrap: wrap; row-gap: 2px; }
 /* max-width leaves room for a lone chevron: it never wraps by itself */
 .module-row .title { flex: 1 1 auto; max-width: calc(100% - 20px); font-weight: 500; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .module-row .title > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .module-row .meta { margin-left: auto; color: var(--hint); font-size: 14px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
-.module-row .badge {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 6px;
-  color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
 
 .module-icon {
   flex: none;
@@ -521,10 +513,12 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
 
 body.has-bottom-bar .bottom-bar { display: flex; }
 
+/* Cells as wide as their labels, the free space shared equally: equal
+   columns gave "Все" as much room as "Ошибки", and the long labels touched
+   with a wide font (DejaVu: "ВажныеОшибки" at 320px) */
 .levels {
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
   gap: 2px;
   flex: 1;
   max-width: 560px;
@@ -538,6 +532,10 @@ body.has-bottom-bar .bottom-bar { display: flex; }
 .levels button {
   position: relative;
   z-index: 1;
+  flex: 1 1 auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
   border: 0;
   border-radius: 9px;
   padding: 7px 0;
@@ -554,10 +552,19 @@ body.has-bottom-bar .bottom-bar { display: flex; }
 }
 
 .levels button[aria-checked="true"] { color: var(--text); font-weight: 600; }
+/* An invisible bold copy of the label (data-text, set by applyLanguage):
+   the cell is as wide bold as plain, so checking a level moves nothing */
+.levels button::after {
+  content: attr(data-text);
+  font-weight: 600;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
 
-/* A cell is ~61px at 320px. Russian labels are ~55px at 13px, a checked
-   (bold) one more, and neighbours ("Важные Ошибки") read as one phrase:
-   12px and some of the bar's gutter keep 8px+ between them */
+/* Russian labels in a wide font are ~160px at 12px, the track ~198px at
+   320px: 12px and some of the bar's gutter keep 8px+ between neighbours
+   ("Важные Ошибки" must not read as one phrase) */
 @media (max-width: 359px) {
   .bottom-bar { padding-left: 10px; padding-right: 10px; gap: 6px; }
   .levels button { font-size: 12px; padding-left: 3px; padding-right: 3px; }
@@ -595,12 +602,76 @@ body.has-bottom-bar .bottom-bar { display: flex; }
 }
 
 .log-line time { color: var(--hint); margin-right: 6px; }
+/* A tap copies the line (app.js); pressed state, not motion */
+.log-line { cursor: copy; }
+.log-line:active { background: color-mix(in srgb, var(--hint) 12%, transparent); }
+
+/* "More" menu of the log bar: opens up from the bar, at its right edge */
+.menu {
+  position: absolute;
+  right: var(--gutter);
+  bottom: calc(100% + 8px);
+  z-index: 4;
+  min-width: 200px;
+  max-width: calc(100vw - 2 * var(--gutter));
+  padding: 4px 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18), 0 0 0 0.5px var(--separator);
+  transform-origin: bottom right;
+}
+
+.menu button {
+  display: block;
+  width: 100%;
+  padding: 11px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu button.danger { color: var(--danger); }
+.menu button:active { background: color-mix(in srgb, var(--hint) 12%, transparent); }
+.menu button:focus-visible { outline-offset: -2px; }
+
+/* Off-screen textarea of the old copy fallback */
+.copy-buffer { position: fixed; top: 0; left: -9999px; opacity: 0; }
+
+@media (max-width: 359px) {
+  .menu { right: 10px; }
+}
 /* A message, not a log line */
 .logs .empty { font-family: var(--font); line-height: 1.4; }
 .log-line.WARNING { border-left-color: var(--warning); }
 .log-line.ERROR, .log-line.CRITICAL { border-left-color: var(--danger); }
 
 /* ---------- misc ---------- */
+
+/* Start screen: the tabs and views stay hidden until the first data is in */
+.boot {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--hint);
+  font-size: 15px;
+}
+.boot[hidden] { display: none; }
+body.booting .tabbar, body.booting main { display: none; }
+.boot-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--hint) 25%, transparent);
+  border-top-color: var(--accent);
+}
 
 .blocked { padding: 25vh 8px 0; text-align: center; color: var(--hint); overflow-wrap: anywhere; }
 .blocked .blocked-title { font-size: 20px; font-weight: 700; margin: 0 0 8px; color: var(--text); }
@@ -653,6 +724,7 @@ button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12
   .levels button:hover:not([aria-checked="true"]) { color: var(--text); }
   .btn.secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--hint) 14%, transparent); }
   .icon-btn:hover { background: color-mix(in srgb, var(--hint) 14%, var(--surface)); }
+  .log-line:hover, .menu button:hover { background: color-mix(in srgb, var(--hint) 8%, transparent); }
   a[href]:hover, .text-link:hover, .item-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
   .switch:hover:not(:disabled) { filter: brightness(0.96); }
 }
@@ -731,6 +803,9 @@ button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12
 
   /* Turns while the request runs, finishes the current turn (app.js) */
   .icon-btn.spinning svg { animation: spin 700ms linear infinite; }
+  /* A fast load never flashes the loader: it fades in after a moment */
+  .boot { animation: fade-in 200ms ease-out 150ms both; }
+  .boot-spinner { animation: spin 800ms linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
   .chevron { transition: transform 200ms var(--ease-out); }
@@ -747,6 +822,9 @@ button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12
   @keyframes line-in { from { opacity: 0; transform: translateX(-10px); background: color-mix(in srgb, var(--accent) 16%, transparent); } }
 
   .bottom-bar { animation: bar-in 360ms var(--ease-out); }
+
+  .menu.menu-in { animation: menu-in 200ms var(--ease-out); }
+  @keyframes menu-in { from { opacity: 0; transform: scale(0.94) translateY(6px); } }
   @keyframes bar-in { from { transform: translateY(100%); } }
 
   /* In with a spring, out quickly and without overshoot */
@@ -766,4 +844,7 @@ button.row:active:not(:disabled) { background: color-mix(in srgb, var(--hint) 12
   @keyframes fade-in { from { opacity: 0; } }
 
   .toast { transform: none; transition: opacity 180ms ease-out; }
+
+  /* No looping motion: a still ring with the text */
+  .boot { animation: fade-in 180ms ease-out 150ms both; }
 }

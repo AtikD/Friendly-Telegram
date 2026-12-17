@@ -36,7 +36,7 @@ Installer options: `--dir <path>` sets the install directory and `--no-service` 
 
 ## Control panel
 
-The panel is a Telegram Mini App inside the userbot's inline bot. Open the chat with the bot and press **Panel** in the menu, or send `.panel` and the bot will send you a button.
+The panel is a Telegram Mini App inside the userbot's inline bot. Open the chat with the bot and press **Panel** in the menu, or send `/start` to the bot and press **Control panel** in its card.
 
 - Telegram opens mini apps only over HTTPS. The userbot runs `cloudflared` and gets a free `*.trycloudflare.com` address through a Cloudflare quick tunnel, so you don't need a domain or an open port. The address changes on every restart, and the bot updates the menu button by itself.
 - The panel server listens on `127.0.0.1` only. Every request carries Telegram's signed `initData`, and only owners of the userbot get access.

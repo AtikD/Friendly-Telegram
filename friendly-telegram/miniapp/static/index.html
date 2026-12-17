@@ -7,7 +7,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body>
+<body class="booting">
   <!-- Texts: data-i18n (text), data-i18n-placeholder, data-i18n-label (aria-label); see I18N in app.js -->
   <!-- A landmark around the tablist: role="tablist" on <nav> would replace
        its navigation role. Roving tabindex: ←/→/Home/End move between tabs -->
@@ -15,10 +15,18 @@
     <div class="tabs" role="tablist" aria-label="Sections" data-i18n-label="nav.sections">
       <span class="pill" aria-hidden="true"></span>
       <button role="tab" id="tab-status" data-tab="status" aria-controls="view-status" aria-selected="true" tabindex="0" data-i18n="tab.status">Status</button>
+      <button role="tab" id="tab-menus" data-tab="menus" aria-controls="view-menus" aria-selected="false" tabindex="-1" data-i18n="tab.menus">Menus</button>
       <button role="tab" id="tab-modules" data-tab="modules" aria-controls="view-modules" aria-selected="false" tabindex="-1" data-i18n="tab.modules">Modules</button>
       <button role="tab" id="tab-logs" data-tab="logs" aria-controls="view-logs" aria-selected="false" tabindex="-1" data-i18n="tab.logs">Logs</button>
     </div>
   </nav>
+
+  <!-- Shown while the first data of every tab loads, so later tab switches
+       are instant (see boot() in app.js). Outside the views: it is fixed -->
+  <div class="boot" id="boot" role="status">
+    <span class="boot-spinner" aria-hidden="true"></span>
+    <span class="boot-text" data-i18n="boot.loading">Loading…</span>
+  </div>
 
   <main>
     <!-- Status -->
@@ -60,7 +68,13 @@
       <p class="note" data-i18n="status.language_note">The userbot uses the same language, like .setlang</p>
     </section>
 
-    <!-- Modules -->
+    <!-- Menus: pages of modules (miniapp_page) -->
+    <section id="view-menus" class="view" data-view="menus" role="tabpanel" aria-labelledby="tab-menus" hidden>
+      <h1 class="sr-only" data-i18n="tab.menus">Menus</h1>
+      <div class="group" id="list-menus"></div>
+    </section>
+
+    <!-- Modules: commands and settings -->
     <section id="view-modules" class="view" data-view="modules" role="tabpanel" aria-labelledby="tab-modules" hidden>
       <h1 class="sr-only" data-i18n="tab.modules">Modules</h1>
       <form class="install" id="install-form" novalidate>
@@ -77,28 +91,31 @@
       <input id="module-search" class="search" type="search" placeholder="Search modules" aria-label="Search modules"
              data-i18n-placeholder="modules.search" data-i18n-label="modules.search">
       <div id="module-lists">
-        <h2 class="group-title" id="menus-title" hidden data-i18n="modules.menus">Menus</h2>
-        <div class="group" id="list-menus"></div>
-        <h2 class="group-title" data-i18n="modules.installed">Installed</h2>
-        <div class="group" id="list-external"></div>
-        <h2 class="group-title" data-i18n="modules.core">Built in</h2>
-        <div class="group" id="list-core"></div>
+        <div class="group" id="list-modules"></div>
       </div>
     </section>
 
-    <!-- Module details -->
+    <!-- Module details, in one of two modes (see openModule):
+         "menu" from the Menus tab: the module's page only;
+         "module" from the Modules tab: settings, commands and Unload -->
     <section id="view-module" class="view" data-view="module" role="tabpanel" aria-labelledby="tab-modules" hidden>
       <header class="module-head">
         <h1 class="module-name"><span id="md-icon" class="module-icon" aria-hidden="true" hidden></span><span id="md-name"></span></h1>
         <p class="module-doc" id="md-doc"></p>
       </header>
+      <div class="group" id="md-to-menu" hidden>
+        <button class="row module-row" type="button" id="md-open-menu"><span class="title" data-i18n="module.open_menu">Open menu</span></button>
+      </div>
       <div id="md-page"></div>
       <h2 class="group-title" id="md-config-title" data-i18n="module.settings">Settings</h2>
       <div id="md-config"></div>
-      <h2 class="group-title" data-i18n="module.commands">Commands</h2>
+      <h2 class="group-title" id="md-commands-title" data-i18n="module.commands">Commands</h2>
       <div class="group" id="md-commands"></div>
-      <div class="group">
+      <div class="group" id="md-actions">
         <button class="row action danger" id="md-unload" data-i18n="module.unload">Unload module</button>
+      </div>
+      <div class="group" id="md-to-module" hidden>
+        <button class="row module-row" type="button" id="md-open-module"><span class="title" data-i18n="module.open_module">Settings and commands</span></button>
       </div>
     </section>
 
@@ -114,7 +131,7 @@
     <!-- Shown when opened outside Telegram or without access -->
     <section id="view-blocked" class="view blocked" hidden>
       <p class="blocked-title" id="blocked-title" data-i18n="blocked.title">Open the panel from Telegram</p>
-      <p id="blocked-text" data-i18n="blocked.text">Use the Panel button in the chat with your userbot's inline bot, or send .panel</p>
+      <p id="blocked-text" data-i18n="blocked.text">Use the Panel button in the menu of the chat with your userbot's inline bot</p>
     </section>
   </main>
 
@@ -131,6 +148,13 @@
     <button id="logs-refresh" class="icon-btn" aria-label="Refresh logs" data-i18n-label="logs.refresh">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
     </button>
+    <button id="logs-more" class="icon-btn" aria-label="More" data-i18n-label="logs.more" aria-haspopup="menu" aria-expanded="false" aria-controls="logs-menu">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+    </button>
+    <div class="menu" id="logs-menu" role="menu" aria-labelledby="logs-more" hidden>
+      <button role="menuitem" id="logs-copy" tabindex="-1" data-i18n="logs.copy_all">Copy all</button>
+      <button role="menuitem" id="logs-clear" class="danger" tabindex="-1" data-i18n="logs.clear">Clear log</button>
+    </div>
   </div>
 
   <!-- A permanent status region, never hidden: see .toast in app.css -->

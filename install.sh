@@ -267,8 +267,7 @@ if [ "$HAS_SERVICE" = "yes" ]; then
 	quiet $SUDO systemctl enable "$SERVICE"
 	quiet $SUDO systemctl restart "$SERVICE"
 	info "Done! Userbot is running as systemd service '$SERVICE'."
-	printf '    panel:   open the chat with your inline bot and press the Panel button,\n'
-	printf '             or send .panel to any chat\n'
+	printf '    panel:   open the chat with your inline bot and press the Panel button\n'
 	printf '    status:  sudo systemctl status %s\n' "$SERVICE"
 	printf '    logs:    sudo journalctl -u %s -f\n' "$SERVICE"
 	printf '    restart: sudo systemctl restart %s\n' "$SERVICE"

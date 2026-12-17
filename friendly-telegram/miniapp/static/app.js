@@ -4,7 +4,7 @@ const tg = window.Telegram && window.Telegram.WebApp;
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const SVG_NS = "http://www.w3.org/2000/svg";
-const TABS = ["status", "modules", "logs"];
+const TABS = ["status", "menus", "modules", "logs"];
 // Followed live: the system setting can change while the panel is open
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 let reducedMotion = motionQuery.matches;
@@ -19,6 +19,7 @@ const state = {
   modules: [],
   prefix: ".",
   current: null, // module opened in details view
+  mode: "module", // what it shows: "menu" (its page) or "module" (settings, commands)
   moduleData: null, // its page and config, kept to re-render on language change
   status: null,
   logLevel: "INFO",
@@ -42,6 +43,7 @@ function ruPlural(n, one, few, many) {
 const I18N = {
   en: {
     "tab.status": "Status",
+    "tab.menus": "Menus",
     "tab.modules": "Modules",
     "tab.logs": "Logs",
     "status.uptime": "Uptime",
@@ -63,7 +65,7 @@ const I18N = {
     "confirm.update": "Install updates and restart the userbot?",
     "confirm.restart": "Restart the userbot?",
     "blocked.title": "Open the panel from Telegram",
-    "blocked.text": "Use the Panel button in the chat with your userbot's inline bot, or send .panel",
+    "blocked.text": "Use the Panel button in the menu of the chat with your userbot's inline bot",
     "blocked.updating": "Updating the userbot",
     "blocked.restarting": "Restarting the userbot",
     "blocked.after_restart":
@@ -74,17 +76,16 @@ const I18N = {
     "modules.source_short": "Name or URL",
     "modules.install": "Install",
     "modules.search": "Search modules",
-    "modules.menus": "Menus",
-    "modules.installed": "Installed",
-    "modules.core": "Built in",
-    "modules.badge": "Menu",
+    "menus.empty": "No module has a menu yet. A module gets one by defining miniapp_page().",
+    "boot.loading": "Loading…",
     "modules.not_found": "Nothing found.",
-    "modules.no_core": "No built-in modules loaded.",
-    "modules.no_external": "No modules installed yet. Enter a module name above to add one.",
+    "modules.empty": "No modules loaded. Enter a module name above to install one.",
     "modules.commands": ({ n }) => (n ? `${n} ${n === 1 ? "command" : "commands"}` : "no commands"),
     "modules.installed_toast": ({ names }) => `Installed ${names}`,
     "modules.installed_one": "Module installed",
     "module.settings": "Settings",
+    "module.open_menu": "Open menu",
+    "module.open_module": "Settings and commands",
     "module.commands": "Commands",
     "module.unload": "Unload module",
     "module.no_commands": "This module has no commands.",
@@ -110,6 +111,15 @@ const I18N = {
     "logs.warning": "Warning",
     "logs.error": "Error",
     "logs.refresh": "Refresh logs",
+    "logs.more": "More",
+    "logs.copy_all": "Copy all",
+    "logs.clear": "Clear log",
+    "logs.clear_confirm": "Clear the log? Entries are removed for .logs too.",
+    "logs.cleared": "Log cleared",
+    "logs.copied": "Copied",
+    "logs.copied_all": ({ n }) => `Copied ${n} ${n === 1 ? "entry" : "entries"}`,
+    "logs.copy_failed": "Can't copy: the client doesn't allow it",
+    "logs.nothing": "The log is empty",
     "logs.empty": "No log entries at this level.",
     "logs.no_new": "No new entries",
     "logs.shown": ({ n }) => `${n} ${n === 1 ? "entry" : "entries"}`,
@@ -121,6 +131,7 @@ const I18N = {
   },
   ru: {
     "tab.status": "Статус",
+    "tab.menus": "Меню",
     "tab.modules": "Модули",
     "tab.logs": "Логи",
     "status.uptime": "Время работы",
@@ -142,7 +153,7 @@ const I18N = {
     "confirm.update": "Установить обновления и перезапустить юзербот?",
     "confirm.restart": "Перезапустить юзербот?",
     "blocked.title": "Откройте панель из Telegram",
-    "blocked.text": "Нажмите кнопку Panel в чате с инлайн-ботом юзербота или отправьте .panel",
+    "blocked.text": "Нажмите кнопку «Панель» в меню чата с инлайн-ботом юзербота",
     "blocked.updating": "Юзербот обновляется",
     "blocked.restarting": "Юзербот перезапускается",
     "blocked.after_restart":
@@ -152,17 +163,16 @@ const I18N = {
     "modules.source_short": "Имя или URL",
     "modules.install": "Установить",
     "modules.search": "Поиск модулей",
-    "modules.menus": "Меню",
-    "modules.installed": "Установленные",
-    "modules.core": "Встроенные",
-    "modules.badge": "Меню",
+    "menus.empty": "Пока ни у одного модуля нет меню. Модуль добавляет его методом miniapp_page().",
+    "boot.loading": "Загрузка…",
     "modules.not_found": "Ничего не найдено.",
-    "modules.no_core": "Встроенные модули не загружены.",
-    "modules.no_external": "Модулей пока нет. Введите название модуля выше, чтобы установить.",
+    "modules.empty": "Модули не загружены. Введите название модуля выше, чтобы установить.",
     "modules.commands": ({ n }) => (n ? `${n} ${ruPlural(n, "команда", "команды", "команд")}` : "нет команд"),
     "modules.installed_toast": ({ names }) => `Установлено: ${names}`,
     "modules.installed_one": "Модуль установлен",
     "module.settings": "Настройки",
+    "module.open_menu": "Открыть меню",
+    "module.open_module": "Настройки и команды",
     "module.commands": "Команды",
     "module.unload": "Выгрузить модуль",
     "module.no_commands": "У модуля нет команд.",
@@ -190,6 +200,15 @@ const I18N = {
     "logs.warning": "Важные",
     "logs.error": "Ошибки",
     "logs.refresh": "Обновить логи",
+    "logs.more": "Ещё",
+    "logs.copy_all": "Скопировать всё",
+    "logs.clear": "Очистить лог",
+    "logs.clear_confirm": "Очистить лог? Записи пропадут и из .logs.",
+    "logs.cleared": "Лог очищен",
+    "logs.copied": "Скопировано",
+    "logs.copied_all": ({ n }) => `Скопировано: ${n} ${ruPlural(n, "запись", "записи", "записей")}`,
+    "logs.copy_failed": "Не удалось скопировать: клиент не разрешает",
+    "logs.nothing": "Лог пуст",
     "logs.empty": "Нет записей этого уровня.",
     "logs.no_new": "Новых записей нет",
     "logs.shown": ({ n }) => `${n} ${ruPlural(n, "запись", "записи", "записей")}`,
@@ -225,6 +244,8 @@ function applyLanguage(code) {
   $$("[data-i18n]").forEach((n) => (n.textContent = t(n.dataset.i18n)));
   $$("[data-i18n-placeholder]").forEach((n) => n.setAttribute("placeholder", t(n.dataset.i18nPlaceholder)));
   $$("[data-i18n-label]").forEach((n) => n.setAttribute("aria-label", t(n.dataset.i18nLabel)));
+  // Each level keeps the width of its bold (checked) label, see .levels
+  $$(".levels button").forEach((b) => (b.dataset.text = b.textContent));
   if (!changed) return;
 
   // Re-render what was built from data, without new requests
@@ -232,7 +253,7 @@ function applyLanguage(code) {
   // Once rendered, also with no modules: the empty list texts are translated
   if (modulesKey !== null) renderModules();
   if (state.current) {
-    renderModuleHead(state.current);
+    renderModuleHead(state.current, state.mode);
     if (state.moduleData) renderModuleData(state.current, state.moduleData);
   }
   if (state.logLines) renderLogs(state.logLines, { keepNew: true });
@@ -499,6 +520,7 @@ function handleError(err) {
 
 function showBlocked(title, text) {
   navToken++;
+  endBoot();
   $$(".view").forEach((v) => (v.hidden = true));
   $("#tabbar").hidden = true;
   document.body.classList.remove("has-bottom-bar");
@@ -596,6 +618,7 @@ function showView(name, animation = "fade") {
     if (!view.hidden) shown = view;
   }
   document.body.classList.toggle("has-bottom-bar", name === "logs");
+  if (name !== "logs") toggleLogsMenu(false);
   window.scrollTo(0, 0);
   if (shown && animation) replay(shown, "enter-" + animation);
 }
@@ -636,6 +659,16 @@ function fromNode(node) {
   return out;
 }
 
+// The active tab and its pill, without switching the view
+function markTab(tab, instant = false) {
+  state.tab = tab;
+  $$(".tabs button").forEach((b) => {
+    b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    b.tabIndex = b.dataset.tab === tab ? 0 : -1;
+  });
+  placePill($(".tabs"), $(`.tabs button[data-tab="${tab}"]`), instant);
+}
+
 // `keyboard`: arrows on the tablist switch views without a slide, a key
 // held down or pressed quickly must not queue up motion
 function selectTab(tab, { initial = false, keyboard = false } = {}) {
@@ -643,33 +676,31 @@ function selectTab(tab, { initial = false, keyboard = false } = {}) {
   const from = TABS.indexOf(state.tab);
   const to = TABS.indexOf(tab);
   let animation = to > from ? "right" : to < from ? "left" : "fade";
-  if (state.current && tab === "modules") animation = "pop";
+  // Back from a module to the tab it was opened from
+  if (state.current && tab === state.tab) animation = "pop";
   if (initial || keyboard) animation = null; // the first screen uses its own entrance
   if (tab !== state.tab) haptic.select();
 
-  state.tab = tab;
-  $$(".tabs button").forEach((b) => {
-    b.setAttribute("aria-selected", String(b.dataset.tab === tab));
-    b.tabIndex = b.dataset.tab === tab ? 0 : -1;
-  });
-  placePill($(".tabs"), $(`.tabs button[data-tab="${tab}"]`), initial);
+  markTab(tab, initial);
   closeModule();
 
   if (tab === "status") {
     // Already filled: show at once and refresh the numbers in place
     showView("status", animation);
-    loadStatus().catch(handleError);
-  } else if (tab === "modules") {
-    if (state.modules.length) {
+    loadStatus(takeBoot("status")).catch(handleError);
+  } else if (tab === "modules" || tab === "menus") {
+    // Both tabs are built from one module list
+    if (modulesKey !== null) {
       // Already rendered: shown as is, refreshed in place only if outdated
-      showView("modules", animation);
+      showView(tab, animation);
       if (modulesStale()) {
         fetchModules()
           .then((data) => token === navToken && applyModules(data))
           .catch(handleError);
       }
     } else {
-      navigate(token, "modules", animation, fetchModules(), applyModules, { fadeTargets: ["#module-lists"] });
+      const lists = tab === "menus" ? "#list-menus" : "#module-lists";
+      navigate(token, tab, animation, fetchModules(), applyModules, { fadeTargets: [lists] });
     }
   } else if (tab === "logs") {
     const show = (data) => {
@@ -677,11 +708,28 @@ function selectTab(tab, { initial = false, keyboard = false } = {}) {
       renderLogs(data, { initial: true });
       announceLogs(t("logs.shown", { n: data.lines.length }));
     };
-    navigate(token, "logs", animation, fetchLogs(), show, {
+    // The first time, the lines loaded by boot() show at once; if they may be
+    // outdated, the newer ones are added in place, like the refresh button
+    const preloaded = takeBoot("logs");
+    const stale = preloaded && Date.now() - preloaded.at > LOGS_FRESH;
+    const request = preloaded ? Promise.resolve({ ...preloaded.data, seq: logsSeq }) : fetchLogs();
+    navigate(token, "logs", animation, request, show, {
       fadeTargets: ["#logs"],
       after: () => {
         placePill($(".levels"), $(".levels button[aria-checked='true']"), true);
         scrollLogsDown(false);
+        if (stale) {
+          fetchLogs()
+            .then((data) => {
+              if (token !== navToken || !isCurrentLogs(data)) return;
+              const fresh = renderLogs(data);
+              if (fresh) {
+                scrollLogsDown(true);
+                announceLogs(t("logs.new", { n: fresh }));
+              }
+            })
+            .catch(handleError);
+        }
       },
     });
   }
@@ -744,9 +792,10 @@ function renderStatus(s) {
 let languageVersion = 0;
 let languagePending = 0;
 
-async function loadStatus() {
+// `preloaded`: the status fetched by boot()
+async function loadStatus(preloaded = null) {
   const version = languageVersion;
-  const s = await api("/api/status");
+  const s = preloaded || (await api("/api/status"));
   const first = !state.status;
   state.status = s;
   // The panel shares the language with the userbot (.setlang). If it was
@@ -853,44 +902,38 @@ function renderModules() {
     m.name.toLowerCase().includes(query) ||
     m.commands.some((c) => c.name.toLowerCase().includes(query));
 
-  // Modules with their own page in the panel
-  const menus = state.modules.filter((m) => m.page && match(m));
+  // Menus tab: modules with their own page in the panel, not filtered by the
+  // search of the Modules tab
+  const menus = state.modules.filter((m) => m.page);
   $("#list-menus").replaceChildren(
-    ...menus.map((m) =>
-      el(
-        "button",
-        { class: "row module-row", type: "button", onclick: () => openModule(m) },
-        el("span", { class: "title" }, moduleIcon(m) || el("span", { class: "module-icon", text: "▦" }), moduleName(m.name)),
-        chevron()
-      )
-    )
+    ...(menus.length
+      ? menus.map((m) =>
+          el(
+            "button",
+            { class: "row module-row", type: "button", onclick: () => openModule(m, "menu") },
+            el("span", { class: "title" }, moduleIcon(m) || el("span", { class: "module-icon", text: "▦" }), moduleName(m.name)),
+            chevron()
+          )
+        )
+      : [el("p", { class: "empty", text: t("menus.empty") })])
   );
-  $("#menus-title").hidden = !menus.length;
 
-  for (const [target, core] of [["#list-external", false], ["#list-core", true]]) {
-    const list = $(target);
-    const items = state.modules.filter((m) => m.core === core && match(m));
-
-    if (!items.length) {
-      list.replaceChildren(
-        el("p", {
-          class: "empty",
-          text: query ? t("modules.not_found") : core ? t("modules.no_core") : t("modules.no_external"),
-        })
-      );
-      continue;
-    }
-
+  // One list, built-in and installed together, by name (server order)
+  const list = $("#list-modules");
+  const items = state.modules.filter(match);
+  if (!items.length) {
+    list.replaceChildren(el("p", { class: "empty", text: query ? t("modules.not_found") : t("modules.empty") }));
+  } else {
     list.replaceChildren(
       ...items.map((m) =>
         el(
           "button",
-          { class: "row module-row", type: "button", onclick: () => openModule(m) },
-          el("span", { class: "title" }, moduleIcon(m), moduleName(m.name)),
+          { class: "row module-row", type: "button", onclick: () => openModule(m, "module") },
+          // No icons on the Modules tab: they belong to the Menus tab
+          el("span", { class: "title" }, moduleName(m.name)),
           el(
             "span",
             { class: "meta" },
-            m.page ? el("span", { class: "badge", text: t("modules.badge") }) : null,
             t("modules.commands", { n: m.commands.length }),
             chevron()
           )
@@ -938,55 +981,74 @@ function skeletonGroup(rows = 3) {
   return group;
 }
 
-async function fetchModuleData(m) {
+// "menu": only the page; "module": only the settings
+async function fetchModuleData(m, mode) {
   const [page, config] = await Promise.all([
-    m.page ? api(`/api/modules/${enc(m.class)}/page`) : null,
-    m.config ? api(`/api/modules/${enc(m.class)}/config`) : null,
+    mode === "menu" && m.page ? api(`/api/modules/${enc(m.class)}/page`) : null,
+    mode === "module" && m.config ? api(`/api/modules/${enc(m.class)}/config`) : null,
   ]);
   return { page: page && page.sections, config: config && config.options };
 }
 
-function openModule(m) {
+// `mode` "menu" (Menus tab): the module's page; "module" (Modules tab): its
+// settings, commands and Unload. Back returns to the tab it was opened from
+// `animation`: "push" by default (from a list or a link on a page)
+function openModule(m, mode = "module", animation = "push") {
   const token = ++navToken;
+  const isMenu = mode === "menu" && m.page;
+  mode = isMenu ? "menu" : "module";
   state.current = m;
+  state.mode = mode;
   state.moduleData = null;
   haptic.impact("light");
-  renderModuleHead(m);
+  renderModuleHead(m, mode);
   // Shown only if the data is late: the view slides in without waiting more
-  $("#md-page").replaceChildren(...(m.page ? [skeletonGroup()] : []));
-  $("#md-config").replaceChildren(...(m.config ? [skeletonGroup(2)] : []));
+  $("#md-page").replaceChildren(...(isMenu ? [skeletonGroup()] : []));
+  $("#md-config").replaceChildren(...(!isMenu && m.config ? [skeletonGroup(2)] : []));
+  $("#view-module").setAttribute("aria-labelledby", `tab-${state.tab}`);
   if (tg) tg.BackButton.show();
 
   navigate(
     token,
     "module",
-    "push",
-    fetchModuleData(m),
+    animation,
+    fetchModuleData(m, mode),
     (data) => {
-      if (state.current !== m) return;
+      if (state.current !== m || state.mode !== mode) return;
       state.moduleData = data;
       renderModuleData(m, data);
     },
     // The page and settings replace skeletons of another height: the titles,
     // commands and Unload under them fade in too, instead of jumping
-    { fadeTargets: () => fromNode(m.page ? $("#md-page") : m.config ? $("#md-config") : null) }
+    { fadeTargets: () => fromNode(isMenu ? $("#md-page") : m.config ? $("#md-config") : null) }
   );
 }
 
-// From a link on a module page (e.g. GeekConfig lists modules with settings)
+// From a `ui.row(module=...)` link on a module page:
+// opens its settings and commands
 async function openModuleByClass(className) {
   if (!state.modules.length) applyModules(await fetchModules());
   const target = state.modules.find((m) => m.class === className);
-  if (target) openModule(target);
+  if (target) openModule(target, "module");
 }
 
-function renderModuleHead(m) {
+function renderModuleHead(m, mode) {
+  const isMenu = mode === "menu";
   $("#md-name").textContent = m.name;
+  // The icon only in the menu mode, like the lists of the two tabs
   const icon = $("#md-icon");
-  icon.hidden = !m.icon;
-  icon.textContent = m.icon || "";
+  icon.hidden = !isMenu || !m.icon;
+  icon.textContent = isMenu ? m.icon || "" : "";
   $("#md-doc").textContent = m.doc;
-  $("#md-config-title").hidden = !m.config;
+  // Links between the two modes of a module with a page
+  $("#md-to-menu").hidden = isMenu || !m.page;
+  $("#md-to-module").hidden = !isMenu;
+  $("#md-page").hidden = !isMenu;
+  $("#md-config-title").hidden = isMenu || !m.config;
+  $("#md-config").hidden = isMenu;
+  $("#md-commands-title").hidden = isMenu;
+  $("#md-commands").hidden = isMenu;
+  $("#md-actions").hidden = isMenu;
 
   const commands = $("#md-commands");
   commands.replaceChildren();
@@ -1040,7 +1102,7 @@ async function pageAction(m, widget, value, ready) {
   });
   modulesAt = 0; // an action may load or unload modules
   await ready;
-  if (state.current !== m) return;
+  if (state.current !== m || state.mode !== "menu") return;
 
   if (state.moduleData) state.moduleData.page = data.sections;
   renderPage(m, data.sections);
@@ -1391,7 +1453,7 @@ async function unloadModule() {
   state.modules = state.modules.filter((x) => x !== m);
   renderModules();
   modulesAt = 0; // the tab fetches the real list
-  selectTab("modules");
+  selectTab(state.tab);
 }
 
 /* ---------------------------------------------------------------- logs */
@@ -1405,6 +1467,11 @@ function fetchLogs() {
 }
 const isCurrentLogs = (data) => data.seq === logsSeq && state.tab === "logs";
 const sameLine = (a, b) => a.time === b.time && a.level === b.level && a.text === b.text;
+
+const logTime = (line) => new Date(line.time * 1000).toLocaleTimeString([], { hour12: false });
+const logText = (line) => `${logTime(line)} ${line.text}`;
+// Rendered line → its entry, for copying it on tap
+const logLineData = new WeakMap();
 
 function scrollLogsDown(smooth) {
   window.scrollTo({ top: document.body.scrollHeight, behavior: smooth && !reducedMotion ? "smooth" : "auto" });
@@ -1425,8 +1492,8 @@ function renderLogs(data, { initial = false, keepNew = false } = {}) {
   const seen = initial || keepNew ? Infinity : state.lastLogTime;
   let fresh = 0;
   const lineNode = (line) => {
-    const time = new Date(line.time * 1000).toLocaleTimeString([], { hour12: false });
-    const node = el("p", { class: `log-line ${line.level}` }, el("time", { text: time }), line.text);
+    const node = el("p", { class: `log-line ${line.level}` }, el("time", { text: logTime(line) }), line.text);
+    logLineData.set(node, line);
     if (seen && line.time > seen) {
       node.classList.add("new");
       node.style.setProperty("--i", fresh++);
@@ -1490,6 +1557,115 @@ async function changeLevel(button) {
   scrollLogsDown(false);
 }
 
+// navigator.clipboard needs a focused secure page; some WebViews refuse it,
+// then the old execCommand path is tried
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = el("textarea", { readonly: true, "aria-hidden": "true", class: "copy-buffer" });
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+}
+
+// A tap copies one line. A text selection made by dragging is left alone
+async function copyLogLine(e) {
+  const node = e.target.closest(".log-line");
+  const line = node && logLineData.get(node);
+  if (!line || String(window.getSelection())) return;
+  if (!(await copyText(logText(line)))) return toast(t("logs.copy_failed"), true);
+  replay(node, "flash");
+  toast(t("logs.copied"));
+}
+
+function toggleLogsMenu(open) {
+  const button = $("#logs-more");
+  const menu = $("#logs-menu");
+  if (open === (button.getAttribute("aria-expanded") === "true")) return;
+  button.setAttribute("aria-expanded", String(open));
+  menu.hidden = !open;
+  if (open) {
+    haptic.select();
+    replay(menu, "menu-in");
+    $("[role=menuitem]", menu).focus();
+  } else if (menu.contains(document.activeElement)) {
+    button.focus();
+  }
+}
+
+async function copyAllLogs() {
+  toggleLogsMenu(false);
+  const lines = (state.logLines && state.logLines.lines) || [];
+  if (!lines.length) return toast(t("logs.nothing"));
+  if (!(await copyText(lines.map(logText).join("\n")))) return toast(t("logs.copy_failed"), true);
+  toast(t("logs.copied_all", { n: lines.length }));
+}
+
+async function clearLogs() {
+  toggleLogsMenu(false);
+  if (!(await confirmAction(t("logs.clear_confirm")))) return;
+  haptic.impact("medium");
+  await api("/api/logs/clear", { method: "POST" });
+  const data = await fetchLogs();
+  if (!isCurrentLogs(data)) return;
+  renderLogs(data, { initial: true });
+  fadeIn($("#logs"));
+  toast(t("logs.cleared"));
+}
+
+/* ---------------------------------------------------------------- boot */
+
+// The first data of every tab is loaded behind the start screen, so the
+// first switch to a tab slides in at once instead of waiting for its data.
+// A request slower than BOOT_MAX doesn't hold the panel: its tab loads it
+// the usual way then
+const BOOT_MAX = 8000;
+// Preloaded logs older than this are shown and then refreshed in place
+const LOGS_FRESH = 5000;
+const booted = {}; // tab → its preloaded data, taken once
+
+function takeBoot(tab) {
+  const data = booted[tab] || null;
+  delete booted[tab];
+  return data;
+}
+
+function endBoot() {
+  $("#boot").hidden = true;
+  document.body.classList.remove("booting");
+}
+
+async function boot() {
+  let failed = null;
+  const status = api("/api/status").then(
+    // Too late: its tab has already requested a fresh one
+    (s) => document.body.classList.contains("booting") && (booted.status = s),
+    (e) => (failed = e || new Error("Failed"))
+  );
+  const modules = fetchModules().then(applyModules);
+  const logs = api(`/api/logs?level=${state.logLevel}&limit=500`).then(
+    (data) => (booted.logs = { data, at: Date.now() })
+  );
+  // A failed status (e.g. no access) is shown at once. Failed modules or
+  // logs only leave their tab to load them again. A status still pending
+  // after BOOT_MAX is requested again by its tab, with skeletons
+  await Promise.race([Promise.allSettled([status, modules, logs]), sleep(BOOT_MAX)]);
+  endBoot();
+  if (failed) return handleError(failed);
+  selectTab("status", { initial: true });
+}
+
 /* ---------------------------------------------------------------- init */
 
 function init() {
@@ -1506,7 +1682,7 @@ function init() {
     tgCall("setBottomBarColor", "secondary_bg_color");
     // Scrolling the logs up must not close the app
     tgCall("disableVerticalSwipes");
-    tg.BackButton.onClick(() => selectTab("modules"));
+    tg.BackButton.onClick(() => selectTab(state.tab));
   }
 
   if (!tg || !tg.initData) return showBlocked();
@@ -1520,7 +1696,41 @@ function init() {
   $("#install-source").addEventListener("input", (e) => setFieldError(e.target, $("#install-error"), null));
   $("#module-search").addEventListener("input", () => renderModules());
   $("#md-unload").addEventListener("click", () => unloadModule().catch(handleError));
+  // The two modes of a module with a page link to each other
+  $("#md-open-menu").append(chevron());
+  $("#md-open-module").append(chevron());
+  $("#md-open-menu").addEventListener("click", () => state.current && openModule(state.current, "menu"));
+  // Settings and commands belong to the Modules tab: from a menu it becomes
+  // the active tab (Back returns there) and the view slides like a tab switch
+  $("#md-open-module").addEventListener("click", () => {
+    if (!state.current) return;
+    const animation = TABS.indexOf("modules") > TABS.indexOf(state.tab) ? "right" : "push";
+    if (state.tab !== "modules") markTab("modules");
+    openModule(state.current, "module", animation);
+  });
   $("#logs-refresh").addEventListener("click", () => refreshLogs().catch(handleError));
+  $("#logs").addEventListener("click", (e) => copyLogLine(e).catch(handleError));
+  $("#logs-more").addEventListener("click", () =>
+    toggleLogsMenu($("#logs-more").getAttribute("aria-expanded") !== "true"),
+  );
+  $("#logs-copy").addEventListener("click", () => copyAllLogs().catch(handleError));
+  $("#logs-clear").addEventListener("click", () => clearLogs().catch(handleError));
+  // The menu closes on a tap outside it, Escape and Tab out; ↑/↓ move in it
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest("#logs-menu, #logs-more")) toggleLogsMenu(false);
+  });
+  $("#logs-menu").addEventListener("keydown", (e) => {
+    const items = $$("[role=menuitem]", e.currentTarget);
+    const at = items.indexOf(document.activeElement);
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.key === "Escape") toggleLogsMenu(false);
+    else if (e.key === "Tab") toggleLogsMenu(false);
+    else if (step) items[(at + step + items.length) % items.length].focus();
+    else if (e.key === "Home") items[0].focus();
+    else if (e.key === "End") items[items.length - 1].focus();
+    else return;
+    if (e.key !== "Tab") e.preventDefault();
+  });
   $("#toast").addEventListener("click", expandToast);
   $("#language").addEventListener("change", (e) => setLanguage(e.target.value).catch(handleError));
   $$(".levels button").forEach((b) => b.addEventListener("click", () => changeLevel(b).catch(handleError)));
@@ -1542,7 +1752,7 @@ function init() {
   }
 
   setInterval(tickUptime, 1000);
-  selectTab("status", { initial: true });
+  boot();
 }
 
 init();

@@ -1,21 +1,3 @@
-#    Friendly Telegram (telegram userbot)
-#    Copyright (C) 2018-2022 The Authors
-
-#    This program is free software: you can redistribute it and/or modify
-#    it under the terms of the GNU Affero General Public License as published by
-#    the Free Software Foundation, either version 3 of the License, or
-#    (at your option) any later version.
-
-#    This program is distributed in the hope that it will be useful,
-#    but WITHOUT ANY WARRANTY; without even the implied warranty of
-#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-#    GNU Affero General Public License for more details.
-
-#    You should have received a copy of the GNU Affero General Public License
-#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
-
-#    Modded by GeekTG Team
-
 """Telegram Mini App: control panel of the userbot inside its inline bot
 
 The server listens only on 127.0.0.1, the public HTTPS url is given by
@@ -37,12 +19,7 @@ from dataclasses import dataclass, field
 
 import aiogram
 import telethon
-from aiogram.types import (
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    MenuButtonWebApp,
-    WebAppInfo,
-)
+from aiogram.types import MenuButtonWebApp, WebAppInfo
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
@@ -56,10 +33,11 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 START_TIME = time.time()
 # initData is regenerated every time the mini app is opened
 INIT_DATA_MAX_AGE = 24 * 60 * 60
-# Texts the bot shows outside the panel, in the userbot's language
+# Text of the bot's menu button, the only way into the panel, in the
+# userbot's language
 BOT_TEXTS = {
-    "en": {"menu": "Panel", "message": "🎛 <b>Userbot control panel</b>", "open": "Open panel"},
-    "ru": {"menu": "Панель", "message": "🎛 <b>Панель управления юзерботом</b>", "open": "Открыть панель"},
+    "en": {"menu": "Panel"},
+    "ru": {"menu": "Панель"},
 }
 # Interface languages of the panel (static/app.js has the strings). The panel
 # shares the language with the userbot: `language` of the main module, the
@@ -261,6 +239,7 @@ class MiniApp:
         self.app.router.add_get("/api/modules/{name}/page", self.page_get)
         self.app.router.add_post("/api/modules/{name}/page", self.page_action)
         self.app.router.add_get("/api/logs", self.logs)
+        self.app.router.add_post("/api/logs/clear", self.logs_clear)
         self.app.router.add_post("/api/language", self.language_set)
 
     @property
@@ -346,25 +325,6 @@ class MiniApp:
     @staticmethod
     def _bot_text(account, key):
         return BOT_TEXTS[_panel_language(account.db) or "en"][key]
-
-    async def send_button(self, account, user_id):
-        """Send message with button, which opens the mini app, from the bot"""
-        if not self.url:
-            raise RuntimeError("Mini app has no public url yet")
-
-        await account.inline.bot.send_message(
-            chat_id=user_id,
-            text=self._bot_text(account, "message"),
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [
-                        InlineKeyboardButton(
-                            text=self._bot_text(account, "open"), web_app=WebAppInfo(url=self.url)
-                        )
-                    ]
-                ]
-            ),
-        )
 
     # ---------------------------------------------------------------- auth
 
@@ -556,7 +516,8 @@ class MiniApp:
                 }
             )
 
-        result.sort(key=lambda m: (not m["core"], m["name"].lower()))
+        # One list in the panel: built-in and installed modules mixed, by name
+        result.sort(key=lambda m: m["name"].lower())
         prefix = account.db.get("friendly-telegram.main", "command_prefix", False) or "."
         return web.json_response({"modules": result, "prefix": prefix})
 
@@ -730,3 +691,9 @@ class MiniApp:
                 ]
             }
         )
+
+    async def logs_clear(self, request):
+        handler = log.get_memory_handler()
+        if handler is not None:
+            handler.clear()
+        return web.json_response({"ok": True})

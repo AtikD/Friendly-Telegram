@@ -147,6 +147,15 @@ class MemoryHandler(logging.Handler):
         """Return a list of logging entries"""
         return self.handledbuffer + self.buffer
 
+    def clear(self):
+        """Forget all kept entries (the panel's "Clear log")"""
+        self.acquire()
+        try:
+            self.buffer = []
+            self.handledbuffer = []
+        finally:
+            self.release()
+
     def dumps(self, lvl=0):
         """Return all entries of minimum level as list of strings"""
         return [
