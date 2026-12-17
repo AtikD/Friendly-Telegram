@@ -29,12 +29,40 @@ be sync or async too; raise `ui.UIError("text")` to show an error to the user.
 
 Pages are declarative on purpose: modules don't inject HTML or JS into the
 panel, so a module can't break it or the theme, and the panel stays owner-only.
+
+A page for other people (a site of the module) is separate from the panel: the
+module defines `miniapp_public(path, viewer)`, see `Content` below.
 """
 
 import asyncio
 import inspect
 import math
 import time
+from dataclasses import dataclass
+
+
+@dataclass
+class Content:
+    """Answer of `miniapp_public(path, viewer)`, a file of the module's site::
+
+        async def miniapp_public(self, path, viewer):
+            if path == "style.css":
+                return ui.Content(CSS, "text/css")
+            if path in self.notes:
+                if viewer not in self.readers:
+                    return ui.Content(b"", status=403)
+                return ui.Content(self.notes[path], "text/plain")
+
+    It is served at `/p/<class name>/<path>` to anyone who has the url, so
+    the module itself decides what to show. `viewer` is the Telegram id of the
+    visitor, proved by Telegram's signature, or None in a plain browser. None
+    instead of `Content` is "404 Not found". `max_age`: seconds a browser may
+    keep the file"""
+
+    body: bytes
+    type: str = "text/plain"
+    status: int = 200
+    max_age: int = 0
 
 
 class UIError(Exception):
@@ -72,11 +100,12 @@ def _str(value):
     return "" if value is None else str(value)
 
 
-def row(label, value="", url=None, module=None):
+def row(label, value="", url=None, module=None, page=None):
     """Read-only `label: value` row. `url` makes it a link, `module` (class
-    name, e.g. "HelpMod") opens that module in the panel. An empty or None
-    value is shown as a dash"""
-    return _widget("row", label=str(label), value=_str(value), url=url, module=module)
+    name, e.g. "HelpMod") opens that module in the panel, `page` is a path of
+    the module's own site (`miniapp_public`), opened in place of the panel. An
+    empty or None value is shown as a dash"""
+    return _widget("row", label=str(label), value=_str(value), url=url, module=module, page=page)
 
 
 def item(id, title, subtitle=None, action=None, on_action=None, confirm=None):

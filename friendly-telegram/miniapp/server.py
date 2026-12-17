@@ -6,6 +6,9 @@ Static files are public, but every `/api/` request
 must carry Telegram `initData` (header `Authorization: tma <initData>`):
 it is signed with the token of the userbot's bot, so it can't be forged.
 Only owners of the userbot get access.
+
+`/p/<module class>/<path>` is the only part for other people: sites of modules
+that define `miniapp_public` (see `ui.Content`). They don't touch the API.
 """
 
 import ast
@@ -14,6 +17,7 @@ import inspect
 import logging
 import os
 import platform
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -33,6 +37,21 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 START_TIME = time.time()
 # initData is regenerated every time the mini app is opened
 INIT_DATA_MAX_AGE = 24 * 60 * 60
+# Sites of modules: only own files and Telegram's script, nothing inline, so
+# a name or a text of another person can't become code on the panel's origin.
+# No `frame-ancestors`: Telegram Web opens mini apps in an iframe
+PUBLIC_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; font-src 'self'; "
+        "img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+# Payload of `t.me/<bot>?start=`: `<module class>-<path>`, the limit is Telegram's
+START_PAYLOAD = re.compile(r"(?P<name>\w+)-(?P<path>[\w-]+)", re.ASCII)
+MAX_START_PAYLOAD = 64
 # Text of the bot's menu button, the only way into the panel, in the
 # userbot's language
 BOT_TEXTS = {
@@ -227,6 +246,7 @@ class MiniApp:
         self.app.on_response_prepare.append(self._cache_headers)
         self.app.router.add_get("/", self.index)
         self.app.router.add_static("/static/", STATIC_DIR)
+        self.app.router.add_get("/p/{name}/{path:.+}", self.public_page)
         self.app.router.add_get("/api/status", self.status)
         self.app.router.add_post("/api/restart", self.restart)
         self.app.router.add_post("/api/update", self.update)
@@ -330,7 +350,16 @@ class MiniApp:
 
     def authorize(self, init_data):
         """Find account, whose bot signed `init_data`, and check that its
-        user is an owner. Returns `(account, user_id)` or raises `HTTPException`"""
+        user is an owner. Returns `(account, user_id)` or raises `ApiError`"""
+        account, user_id = self._identify(init_data)
+        if user_id not in account.owners():
+            raise ApiError(403, "You are not an owner of this userbot")
+
+        return account, user_id
+
+    def _identify(self, init_data):
+        """Who opened the page: `(account, whose bot signed it, user_id)`.
+        Says nothing about the rights of the user"""
         for account in self.accounts.values():
             token = account.bot_token
             if not token:
@@ -344,10 +373,7 @@ class MiniApp:
             if time.time() - data.auth_date.timestamp() > INIT_DATA_MAX_AGE:
                 raise ApiError(401, "Init data expired, reopen the app")
 
-            if data.user is None or data.user.id not in account.owners():
-                raise ApiError(403, "You are not an owner of this userbot")
-
-            return account, data.user.id
+            return account, data.user.id if data.user else None
 
         raise ApiError(401, "Invalid init data")
 
@@ -384,6 +410,84 @@ class MiniApp:
             os.path.join(STATIC_DIR, "index.html"),
             headers={"Cache-Control": "no-cache"},
         )
+
+    # ---------------------------------------------------------------- sites of modules
+
+    async def public_page(self, request):
+        """File of a module's site, for anyone. The module checks `viewer`"""
+        viewer = None
+        header = request.headers.get("Authorization", "")
+        if header.startswith("tma "):
+            try:
+                viewer = self._identify(header[4:])[1]
+            except ApiError:
+                pass  # forged or expired: the same as nobody
+
+        name, path = request.match_info["name"], request.match_info["path"]
+        content = None
+        # The module may be loaded in several accounts: the first that knows
+        # the path answers
+        for account in list(self.accounts.values()):
+            module = account.module(name)
+            if not callable(getattr(module, "miniapp_public", None)):
+                continue
+            try:
+                content = module.miniapp_public(path, viewer)
+                if inspect.isawaitable(content):
+                    content = await content
+            except Exception:
+                # A stranger doesn't get the text of the error
+                logger.exception(f"Site of {name} failed")
+                content = ui.Content(b"", status=500)
+            if content is not None:
+                break
+
+        if content is None:
+            content = ui.Content(b"Not found", status=404)
+
+        return web.Response(
+            body=content.body,
+            status=content.status,
+            content_type=content.type,
+            charset="utf-8" if content.type.startswith("text/") else None,
+            headers={
+                **PUBLIC_HEADERS,
+                "Cache-Control": f"private, max-age={content.max_age}" if content.max_age else "no-store",
+            },
+        )
+
+    def page_url(self, module, path):
+        """Url of a page of the module's site or None while there is no public
+        url. With a quick tunnel it changes on every restart (`permanent`)"""
+        return f"{self.url}/p/{type(module).__name__}/{path}" if self.url else None
+
+    @property
+    def permanent(self):
+        """Does the public url stay the same after a restart"""
+        return isinstance(self.tunnel, OwnUrl)
+
+    @staticmethod
+    def start_link(module, path):
+        """`t.me` link to a page of the module's site, None without the inline
+        bot. The bot answers it with a button that opens the page as a mini
+        app, so the page knows who opened it, and the link outlives a change of
+        the public url. `path`: latin letters, digits, `_` and `-`"""
+        payload = f"{type(module).__name__}-{path}"
+        if len(payload) > MAX_START_PAYLOAD or not START_PAYLOAD.fullmatch(payload):
+            raise ValueError(f"Can't make a start link to {path!r}")
+
+        username = getattr(getattr(module, "inline", None), "bot_username", None)
+        return f"https://t.me/{username}?start={payload}" if username else None
+
+    def start_page(self, modules, payload):
+        """Url for the payload of `start_link`. Raises `LookupError` if it
+        isn't a link to a site, returns None while there is no public url"""
+        match = START_PAYLOAD.fullmatch(payload)
+        module = match and next((m for m in modules if type(m).__name__ == match["name"]), None)
+        if not callable(getattr(module, "miniapp_public", None)):
+            raise LookupError(payload)
+
+        return self.page_url(module, match["path"])
 
     # ---------------------------------------------------------------- status
 

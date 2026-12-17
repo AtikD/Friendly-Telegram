@@ -107,9 +107,10 @@ ui.section(
 ### `ui.text(text, hint=False, mono=False)`
 Абзац текста. `hint=True` — серый вспомогательный текст, `mono=True` — моноширинный блок для кода, логов и вывода команд (длинный блок прокручивается). Пустой текст и `None` не выводятся.
 
-### `ui.row(label, value="", url=None, module=None)`
+### `ui.row(label, value="", url=None, module=None, page=None)`
 Строка «название — значение» только для чтения.
 - `url` делает значение ссылкой;
+- `page="путь"` открывает страницу с сайта самого модуля (см. «Сайт модуля для других людей»);
 - `module="HelpMod"` (имя **класса** модуля) превращает строку в переход на страницу другого модуля.
 - Пустое значение или `None` (например, ключ в БД ещё не задан) показывается прочерком «—», а не словом `None`.
 
@@ -419,6 +420,58 @@ class AutoReplyMod(loader.Module):
 - `geek_security.py` — пользователи, подтверждения, переключатели прав;
 - `python.py` — вывод результата моноширинным текстом;
 - `nocollisions.py` — долгое действие в фоне.
+
+---
+
+## Сайт модуля для других людей
+
+Панель видят только владельцы. Если модулю нужно показать страницу кому-то ещё, он определяет `miniapp_public(path, viewer)`, обычный или `async`. Файлы сайта открываются по адресу `/p/<ИмяКласса>/<path>`, доступа к панели и её API они не дают.
+
+```python
+from .. import loader
+from ..miniapp import ui
+
+PAGE = b"""<!doctype html><meta charset="utf-8">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/p/SecretMod/app.js"></script><p></p>"""
+SCRIPT = b"""addEventListener("load", async () => {
+  const tma = window.Telegram.WebApp.initData;
+  const answer = await fetch("/p/SecretMod/text", { headers: { Authorization: "tma " + tma } });
+  document.querySelector("p").textContent = answer.ok ? await answer.text() : "No access";
+});"""
+
+
+@loader.tds
+class SecretMod(loader.Module):
+    """A page for friends"""
+
+    strings = {"name": "Secret"}
+
+    async def client_ready(self, client, db):
+        self._friends = {123456789}
+
+    async def miniapp_public(self, path, viewer):
+        if path == "page":
+            return ui.Content(PAGE, "text/html")
+        if path == "app.js":
+            return ui.Content(SCRIPT, "text/javascript")
+        if path == "text":
+            if viewer not in self._friends:
+                return ui.Content(b"", status=403)
+            return ui.Content("Привет!".encode())
+
+    @loader.owner
+    async def secretcmd(self, message):
+        """Link to the page"""
+        await message.edit(self.allmodules.miniapp.start_link(self, "page"))
+```
+
+- `viewer` — Telegram ID посетителя. Его подтверждает подпись Telegram, подделать его нельзя. `None` значит, что страницу открыли в обычном браузере или подпись устарела. Подпись скрипт страницы присылает сам, в заголовке `Authorization: tma <initData>`.
+- **Доступ проверяет модуль**, и на каждом файле с данными, а не только на странице. `None` вместо `ui.Content` — это ответ 404.
+- `miniapp.start_link(self, path)` — ссылка `t.me/<бот>?start=…`. Бот отвечает на неё кнопкой, и страница узнаёт посетителя. Ссылка не меняется после перезапуска, даже с туннелем. `path` в ней: латинские буквы, цифры, `_` и `-`, вместе с именем класса до 63 символов. Без инлайн-бота вернётся `None`.
+- `miniapp.page_url(self, path)` — прямой адрес для браузера. Со своим доменом он постоянный (`miniapp.permanent`), с туннелем меняется при каждом перезапуске. `None`, пока адреса нет.
+- `self.allmodules.miniapp` нет, если панель выключена (`--no-miniapp`).
+- Скрипты и стили только отдельными файлами: встроенные в HTML запрещает Content-Security-Policy. Чужие тексты (имена, сообщения) вставляйте через `textContent`, не через `innerHTML`: сайт живёт на одном адресе с панелью.
 
 ---
 

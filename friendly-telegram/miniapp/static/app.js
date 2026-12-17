@@ -1173,6 +1173,18 @@ function renderWidget(m, w) {
     );
   }
 
+  if (w.type === "row" && w.page) {
+    // The module's own site (miniapp_public). Same origin, so Telegram's
+    // script there still knows the user; its Back button returns here
+    const path = `/p/${enc(m.class)}/${w.page.split("/").map(enc).join("/")}`;
+    return el(
+      "button",
+      { class: "row module-row", type: "button", onclick: () => location.assign(path) },
+      el("span", { class: "title" }, moduleName(w.label)),
+      el("span", { class: "meta" }, w.value || null, chevron())
+    );
+  }
+
   if (w.type === "row") {
     return el(
       "div",

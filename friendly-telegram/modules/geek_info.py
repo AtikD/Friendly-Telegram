@@ -63,6 +63,9 @@ class GeekInfoMod(loader.Module):
             "\n\n<i>ℹ️ This is the assistant bot of a userbot. "
             "It works only for its owner, use the button below to contact them.</i>"
         ),
+        "page": "👇 <b>The page opens with this button</b>",
+        "page_later": "⏳ <b>The page isn't ready yet, open the link again in a minute</b>",
+        "btn_page": "Open",
         "btn_panel": "🎛 Control panel",
         "btn_owner": "👤 Owner",
         "btn_source": "💻 Source code",
@@ -97,6 +100,9 @@ class GeekInfoMod(loader.Module):
             "\n\n<i>ℹ️ Это бот-помощник юзербота. Он работает только для владельца, "
             "связаться с ним можно кнопкой ниже.</i>"
         ),
+        "page": "👇 <b>Страница открывается этой кнопкой</b>",
+        "page_later": "⏳ <b>Страница ещё не готова, откройте ссылку снова через минуту</b>",
+        "btn_page": "Открыть",
         "btn_panel": "🎛 Панель управления",
         "btn_owner": "👤 Владелец",
         "btn_source": "💻 Исходный код",
@@ -316,6 +322,25 @@ class GeekInfoMod(loader.Module):
 
         return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
+    async def _start_page(self, message: AiogramMessage, payload: str) -> bool:
+        """Answer a link to a module's site (`MiniApp.start_link`), from anyone"""
+        miniapp = getattr(self.allmodules, "miniapp", None)
+        if miniapp is None:
+            return False
+
+        try:
+            url = miniapp.start_page(self.allmodules.modules, payload)
+        except LookupError:
+            return False
+
+        if url is None:  # the tunnel has no address yet
+            await message.answer(self.strings("page_later"))
+            return True
+
+        button = InlineKeyboardButton(text=self.strings("btn_page"), web_app=WebAppInfo(url=url))
+        await message.answer(self.strings("page"), reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]))
+        return True
+
     async def aiogram_watcher(self, message: AiogramMessage) -> None:
         """Answer /start in the bot with the userbot menu"""
         if not getattr(self, "_me", None) or not message.text or not message.from_user:
@@ -326,6 +351,10 @@ class GeekInfoMod(loader.Module):
 
         if message.date.timestamp() < self.inline.started_at:
             return  # Sent before polling, e.g. the userbot's own /start on startup
+
+        payload = message.text.split(maxsplit=1)[1:]
+        if payload and await self._start_page(message, payload[0].strip()):
+            return
 
         text, markup = await self._start_menu(message.from_user.id in self.inline._owners())
 
