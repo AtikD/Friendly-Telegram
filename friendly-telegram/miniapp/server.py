@@ -28,7 +28,7 @@ from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
 from .. import log, utils
-from . import ui
+from . import botfather, ui
 from .tunnel import CloudflareTunnel, OwnUrl
 
 logger = logging.getLogger(__name__)
@@ -241,6 +241,8 @@ class MiniApp:
         self._runner = None
         # Strong references: the loop keeps only weak ones to running tasks
         self._tasks = set()
+        self._main_apps = {}  # user_id -> url, checked to be the main mini app of the bot
+        self._main_apps_lock = asyncio.Lock()
 
         self.app = web.Application(middlewares=[self._errors_middleware, self._auth_middleware])
         self.app.on_response_prepare.append(self._cache_headers)
@@ -316,14 +318,27 @@ class MiniApp:
         self.accounts[me.id] = account
         modules.miniapp = self
 
+        self._main_apps.pop(me.id, None)  # checked again on every start
         if self.url:
             await self._set_menu_button(account, self.url)
+            self._spawn(self._sync_main_app(account), "setup in BotFather")
 
     # ---------------------------------------------------------------- bot side
 
     async def _on_url(self, url):
         for account in list(self.accounts.values()):
             await self._set_menu_button(account, url)
+            self._spawn(self._sync_main_app(account), "setup in BotFather")
+
+    async def _sync_main_app(self, account):
+        """Make the panel the main mini app of the bot, see botfather.py"""
+        async with self._main_apps_lock:  # one dialog at a time, with the newest url
+            url = self.url
+            if not url or account.bot_token is None or self._main_apps.get(account.user_id) == url:
+                return
+            self._main_apps.pop(account.user_id, None)
+            if await botfather.ensure(account.client, account.inline.bot_username, url):
+                self._main_apps[account.user_id] = url
 
     async def _set_menu_button(self, account, url):
         """Show `Panel` button in the menu of the bot chat for every owner"""
@@ -406,6 +421,11 @@ class MiniApp:
     # ---------------------------------------------------------------- pages
 
     async def index(self, request):
+        # `t.me/<bot>?startapp=<payload>` always opens the main page. The browser
+        # keeps the `#` part with the sign-in data over the redirect
+        if match := START_PAYLOAD.fullmatch(request.query.get("tgWebAppStartParam", "")):
+            raise web.HTTPFound(f"/p/{match['name']}/{match['path']}", headers={"Cache-Control": "no-store"})
+
         return web.FileResponse(
             os.path.join(STATIC_DIR, "index.html"),
             headers={"Cache-Control": "no-cache"},
@@ -466,18 +486,24 @@ class MiniApp:
         """Does the public url stay the same after a restart"""
         return isinstance(self.tunnel, OwnUrl)
 
-    @staticmethod
-    def start_link(module, path):
+    def start_link(self, module, path):
         """`t.me` link to a page of the module's site, None without the inline
-        bot. The bot answers it with a button that opens the page as a mini
-        app, so the page knows who opened it, and the link outlives a change of
-        the public url. `path`: latin letters, digits, `_` and `-`"""
+        bot. It opens the page as a mini app, so the page knows who opened it,
+        and outlives a change of the public url. Opens it right over the chat if
+        the panel is the main mini app of the bot, else through a button in the
+        bot's chat. `path`: latin letters, digits, `_` and `-`"""
         payload = f"{type(module).__name__}-{path}"
         if len(payload) > MAX_START_PAYLOAD or not START_PAYLOAD.fullmatch(payload):
             raise ValueError(f"Can't make a start link to {path!r}")
 
-        username = getattr(getattr(module, "inline", None), "bot_username", None)
-        return f"https://t.me/{username}?start={payload}" if username else None
+        inline = getattr(module, "inline", None)
+        username = getattr(inline, "bot_username", None)
+        if not username:
+            return None
+
+        account = next((a for a in self.accounts.values() if a.inline is inline), None)
+        direct = account is not None and self.url and self._main_apps.get(account.user_id) == self.url
+        return f"https://t.me/{username}?{'startapp' if direct else 'start'}={payload}"
 
     def start_page(self, modules, payload):
         """Url for the payload of `start_link`. Raises `LookupError` if it
