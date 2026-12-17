@@ -310,8 +310,53 @@ class LoaderMod(loader.Module):
     }
 
     strings_ru = {
+        "repo_config_doc": "Полная ссылка на репозиторий модулей",
+        "avail_header": "<b>📥 Официальные модули из репозитория</b>",
+        "select_preset": "<b>⚠️ Выберите пресет</b>",
+        "no_preset": "<b>🚫 Пресет не найден</b>",
+        "preset_loaded": "<b>✅ Пресет загружен</b>",
+        "no_module": "<b>🚫 Такого модуля нет в репозитории</b>",
+        "no_file": "<b>🚫 Файл не найден</b>",
         "no_init": "<b>🚫 Эта папка не модуль: в ней нет __init__.py</b>",
         "bad_archive": "Не удалось распаковать архив модуля, смотрите логи",
+        "provide_module": "<b>⚠️ Укажите модуль для загрузки</b>",
+        "bad_unicode": "<b>🚫 Файл модуля не в кодировке UTF-8</b>",
+        "load_failed": "<b>🚫 Не удалось загрузить модуль, подробности в логах</b>",
+        "loaded": "<b>📥 Модуль </b><code>{}</code>{}<b> загружен.</b>{}",
+        "no_class": "<b>Какой модуль выгрузить?</b>",
+        "unloaded": "<b>📤 Модуль выгружен.</b>",
+        "not_unloaded": "<b>🚫 Модуль не выгружен.</b>",
+        "requirements_failed": "<b>🚫 Не удалось установить зависимости</b>",
+        "requirements_installing": "<b>🔄 Устанавливаю зависимости...</b>",
+        "requirements_restart": "<b>🔄 Зависимости установлены, нужен перезапуск</b>",
+        "all_modules_deleted": "<b>✅ Все модули удалены</b>",
+        "no_modules": "<b>⚠️ У вас нет сторонних модулей!</b>",
+        "searching": "<b>🔍 Ищу...</b>",
+        "file": "<b>📥 Файл модуля {}:<b>",
+        "module_link": '📥 <a href="{}">Ссылка</a> на модуль {}: \n<code>{}</code>',
+        "not_found_info": "🚫 Не удалось найти модуль с именем {}:",
+        "not_found_c_info": "🚫 Не удалось найти модуль с командой {}:",
+        "not_found": "<b>🚫 Модуль не найден</b>",
+        "file_core": "<b>Файл встроенного модуля {}:</b>",
+        "loading": "<b>🔄 Загружаю...</b>",
+        "url_invalid": "<b>🚫 Неверная ссылка</b>",
+        "args_incorrect": "<b>🚫 Неверные аргументы</b>",
+        "repo_loaded": "<b>✅ Репозиторий загружен</b>",
+        "repo_not_loaded": "<b>🚫 Репозиторий не загружен</b>",
+        "repo_unloaded": "<b>🔄 Репозиторий убран, его модули выгрузятся после перезапуска</b>",
+        "repo_not_unloaded": "<b>🚫 Репозиторий не убран</b>",
+        "undoc_cmd": "👁‍🗨 Нет описания",
+        "ihandler": "\n🎹 <i>Инлайн</i>: <code>{}</code> 👉🏻 ",
+        "undoc_ihandler": "👁‍🗨 Нет описания",
+        "chandler": "\n🖱 <i>Кнопка</i>: <code>{}</code> 👉🏻 ",
+        "undoc_chandler": "👁‍🗨 Нет описания",
+        "inline_init_failed": (
+            "🚫 <b>Модулю нужен инлайн-бот GeekTG, а запустить его не удалось</b>\n"
+            "<i>Удалите одного из старых ботов в @BotFather и перезапустите юзербот</i>"
+        ),
+        "version_incompatible": "🚫 <b>Модулю нужен GeekTG {}+\nОбновитесь командой </b><code>.update</code>",
+        "ffmpeg_required": "🚫 <b>Модулю нужен FFMPEG, а он не установлен</b>",
+        "developer": "\n🧑‍💻 <b>Разработчик: </b><code>{}</code>",
         "p_presets": "Пресет",
         "p_presets_note": "Набор модулей из репозитория, который загружается при запуске, как в .dlpreset. Ваши модули хранятся отдельно",
         "p_preset": "Сейчас",
@@ -460,7 +505,7 @@ class LoaderMod(loader.Module):
     async def dlmodcmd(self, message: Message) -> None:
         """Downloads and installs a module from the official module repo"""
         if args := utils.get_args(message):
-            await self.install(args[0], message)
+            await self.install(args[0], await self._show_loading(message))
         else:
             text = utils.escape_html("\n".join(await self.get_repo_list("full")))
             await utils.answer(
@@ -587,6 +632,14 @@ class LoaderMod(loader.Module):
             )
         except Exception:
             logger.exception(f"Failed to load {module_name}")
+            if message is not None:
+                await utils.answer(message, self.strings("load_failed", message))
+
+    async def _show_loading(self, message: Message) -> Message:
+        """Tell that the command works: a big file or requirements take a while.
+        Returns the message to edit with the result"""
+        sent = await utils.answer(message, self.strings("loading", message))
+        return message if message.out else sent[0]
 
     @loader.owner
     async def loadmodcmd(self, message: Message) -> None:
@@ -602,6 +655,7 @@ class LoaderMod(loader.Module):
                         await utils.answer(message, self.strings("no_init", message))
                         return
 
+                    message = await self._show_loading(message)
                     await self.load_package_dir(path_, message, origin=path_)
                     return
 
@@ -611,12 +665,23 @@ class LoaderMod(loader.Module):
                 except FileNotFoundError:
                     await utils.answer(message, self.strings("no_file", message))
                     return
+
+                message = await self._show_loading(message)
             else:
                 await utils.answer(message, self.strings("provide_module", message))
                 return
         else:
             path_ = None
-            doc = await msg.download_media(bytes)
+            message = await self._show_loading(message)
+            try:
+                doc = await msg.download_media(bytes)
+            except Exception:
+                logger.exception("Can't download the module file")
+                doc = None
+
+            if doc is None:  # the media isn't a file, e.g. a link preview
+                await utils.answer(message, self.strings("load_failed", message))
+                return
 
         logger.debug("Loading external module...")
 
