@@ -29,7 +29,7 @@ import git
 from git import Repo, GitCommandError
 from telethon.tl.types import Message
 
-from .. import loader, miniapp, utils
+from .. import loader, main, miniapp, utils
 from ..miniapp import ui
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,8 @@ class UpdaterMod(loader.Module):
         "already_updated": "✅ <b>Already up to date!</b>",
         "installing": "🔁 <b>Installing updates...</b>",
         "success": "✅ <b>Restart successful!</b>",
+        "started": "🟢 <b>Userbot started</b>\nVersion <code>{}</code>",
+        "restarted": "🔄 <b>Userbot restarted</b>\nVersion <code>{}</code>",
         "origin_cfg_doc": "Git origin URL, for where to update from",
         "update_failed": (
             "🚫 <b>Update failed: can't pull from git.</b>\n"
@@ -78,6 +80,8 @@ class UpdaterMod(loader.Module):
 
     strings_ru = {
         "success": "✅ <b>Перезапуск выполнен!</b>",
+        "started": "🟢 <b>Юзербот запущен</b>\nВерсия <code>{}</code>",
+        "restarted": "🔄 <b>Юзербот перезапущен</b>\nВерсия <code>{}</code>",
         "restarting_caption": "🔄 <b>Перезапуск...</b>",
         "downloading": "🔄 <b>Загружаю обновления...</b>",
         "installing": "🔁 <b>Устанавливаю обновления...</b>",
@@ -285,10 +289,11 @@ class UpdaterMod(loader.Module):
         self._me = await client.get_me()
         self._client = client
 
-        if (
+        restarted = (
             db.get(__name__, "selfupdatechat") is not None
             and db.get(__name__, "selfupdatemsg") is not None
-        ):
+        )
+        if restarted:
             try:
                 await self.update_complete(client)
             except Exception:
@@ -296,6 +301,29 @@ class UpdaterMod(loader.Module):
 
         self._db.set(__name__, "selfupdatechat", None)
         self._db.set(__name__, "selfupdatemsg", None)
+
+        # Don't hold up the startup of other modules with a Bot API call
+        asyncio.ensure_future(self._notify_start(restarted))
+
+    async def _notify_start(self, restarted: bool) -> None:
+        """Tell the owner in the bot's PM that the userbot is up"""
+        if not getattr(self.inline, "init_complete", False):
+            return
+
+        version = ".".join(map(str, main.__version__))
+        try:
+            build = utils.get_git_info()[0][:7]
+        except Exception:
+            build = ""
+        if build:
+            version += f" ({build})"
+
+        text = self.strings("restarted" if restarted else "started").format(version)
+        try:
+            await self.inline.bot.send_message(chat_id=self._me.id, text=text)
+        except Exception as e:
+            # The owner may have blocked the bot
+            logger.debug(f"Can't send start notification: {e}")
 
     async def update_complete(self, client):
         logger.debug("Self update successful! Edit message")
