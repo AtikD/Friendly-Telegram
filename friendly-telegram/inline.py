@@ -42,6 +42,7 @@ from aiogram.types import (
 )
 from aiogram.types import Message as AiogramMessage
 from aiogram.utils.token import TokenValidationError
+from telethon import events
 from telethon.errors.rpcerrorlist import InputUserDeactivatedError, YouBlockedUserError
 from telethon.tl.functions.contacts import UnblockRequest
 from telethon.tl.types import Message
@@ -360,6 +361,7 @@ class InlineManager:
         self._task = None
         self._cleaner_task = None
         self._revoking = False
+        self._transfer_handler_added = False
 
     def ss(self, user: Union[str, int], state: Union[str, bool]) -> bool:
         if not isinstance(user, (str, int)):
@@ -794,6 +796,23 @@ class InlineManager:
             )
         )
         self._cleaner_task = asyncio.ensure_future(self._cleaner())
+
+        if not self._transfer_handler_added:
+            self._client.add_event_handler(
+                self._delete_input_transfer, events.NewMessage(outgoing=True)
+            )
+            self._transfer_handler_added = True
+
+    async def _delete_input_transfer(self, event) -> None:
+        """Deletes the message an `input` button sends through the bot to pass a value"""
+        if (
+            self.bot is None
+            or event.message.via_bot_id != self.bot.id
+            or "This message is gonna be deleted..." not in (event.raw_text or "")
+        ):
+            return
+
+        await event.message.delete()
 
     async def _message_handler(self, message: AiogramMessage) -> None:
         """Processes incoming messages"""
