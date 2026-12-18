@@ -129,6 +129,9 @@ class TestMod(loader.Module):
         prefix = utils.escape_html(utils.get_prefix(self._db))
         return self.strings("confidential_text", message).format(level, prefix=prefix)
 
+    # Owner only: the logs of the whole process may hold chat texts and ids,
+    # and of other accounts of the process too
+    @loader.owner
     async def logscmd(
         self,
         message: Union[Message, aiogram.types.CallbackQuery],
