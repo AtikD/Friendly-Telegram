@@ -94,10 +94,8 @@ class BackuperMod(loader.Module):
 
     async def _p_backup_mods(self, chat="me") -> str:
         loaded = self._db.get("friendly-telegram.modules.loader", "loaded_modules", [])
-        # Unloaded core modules: a restore must not load them back
-        unloaded = self._db.get("friendly-telegram.modules.loader", "unloaded_modules", [])
         return await self._p_send(
-            {"loaded": list(loaded), "unloaded": list(unloaded)}, "mods", self.strings("modules_backup").format(len(loaded)), chat
+            {"loaded": list(loaded)}, "mods", self.strings("modules_backup").format(len(loaded)), chat
         )
 
     async def _p_backup_notes(self, chat="me") -> str:
@@ -172,19 +170,17 @@ class BackuperMod(loader.Module):
             return
 
         data = await self._read_backup(reply)
-        if not isinstance(data, dict) or not all(
-            isinstance(data.get(key), list)
-            and all(isinstance(x, str) for x in data[key])
-            for key in ("loaded", "unloaded")
+        # Older backups also have "unloaded", it is ignored
+        if not (
+            isinstance(data, dict)
+            and isinstance(data.get("loaded"), list)
+            and all(isinstance(x, str) for x in data["loaded"])
         ):
             await utils.answer(message, self.strings("bad_file", message).format("mods"))
             return
 
         self._db.set(
             "friendly-telegram.modules.loader", "loaded_modules", data["loaded"]
-        )
-        self._db.set(
-            "friendly-telegram.modules.loader", "unloaded_modules", data["unloaded"]
         )
         self._db.save()
         await utils.answer(message, self.strings("mods_restored", message))

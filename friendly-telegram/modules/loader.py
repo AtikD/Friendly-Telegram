@@ -18,7 +18,6 @@
 #    Modified by AtikD, 2026
 
 import asyncio
-import functools
 import importlib
 import inspect
 import io
@@ -218,9 +217,6 @@ class LoaderMod(loader.Module):
         "name": "Loader",
         "repo_config_doc": "Fully qualified URL to a module repo",
         "avail_header": "<b>📥 Available official modules from repo</b>",
-        "select_preset": "<b>⚠️ Please select a preset</b>",
-        "no_preset": "<b>🚫 Preset not found</b>",
-        "preset_loaded": "<b>✅ Preset loaded</b>",
         "no_module": "<b>🚫 Module not available in repo.</b>",
         "no_file": "<b>🚫 File not found</b>",
         "no_init": "<b>🚫 This folder is not a module: it has no __init__.py</b>",
@@ -251,31 +247,21 @@ class LoaderMod(loader.Module):
         "version_incompatible": "🚫 <b>This module requires GeekTG {}+\nPlease, update with </b><code>.update</code>",
         "ffmpeg_required": "🚫 <b>This module requires FFMPEG, which is not installed</b>",
         "developer": "\n🧑‍💻 <b>Developer: </b><code>{}</code>",
-        "p_presets": "Preset",
-        "p_presets_note": "A set of modules from the repository loaded on start, like .dlpreset. Your own modules are kept separately",
-        "p_preset": "Current",
-        "p_preset_use": "Switch to {}",
-        "p_preset_confirm": "Switch to the preset {}? Your list of installed and unloaded modules is reset, restart the userbot after it",
-        "p_preset_missing": "Preset {} not found in the repository",
         "p_restart": "Saved, restart the userbot on the Status tab",
         "p_installed": "Installed modules",
         "p_clear": "Delete all installed modules",
-        "p_clear_confirm": "Delete all installed modules and switch the preset off? Restart the userbot after it",
+        "p_clear_confirm": "Delete all installed modules? Restart the userbot after it",
         "p_clear_note": "Like .clearmodules. Modules are installed and unloaded on the Modules tab",
     }
 
     strings_ru = {
         "_cls_doc": "Загрузка модулей",
         "_cmd_doc_dlmod": "[модуль или ссылка] - Установить модуль из репозитория\nБез аргументов покажет список",
-        "_cmd_doc_dlpreset": "[набор] - Выбрать набор модулей\nПосле этого юзербот перезапустится",
         "_cmd_doc_loadmod": "<ответ на файл> - Загрузить модуль из файла",
         "_cmd_doc_unloadmod": "<модуль> - Выгрузить модуль",
         "_cmd_doc_clearmodules": "Удалить все установленные модули",
         "repo_config_doc": "Полная ссылка на репозиторий модулей",
         "avail_header": "<b>📥 Официальные модули из репозитория</b>",
-        "select_preset": "<b>⚠️ Выберите пресет</b>",
-        "no_preset": "<b>🚫 Пресет не найден</b>",
-        "preset_loaded": "<b>✅ Пресет загружен</b>",
         "no_module": "<b>🚫 Такого модуля нет в репозитории</b>",
         "no_file": "<b>🚫 Файл не найден</b>",
         "no_init": "<b>🚫 Эта папка не модуль: в ней нет __init__.py</b>",
@@ -305,16 +291,10 @@ class LoaderMod(loader.Module):
         "version_incompatible": "🚫 <b>Модулю нужен GeekTG {}+\nОбновитесь командой </b><code>.update</code>",
         "ffmpeg_required": "🚫 <b>Модулю нужен FFMPEG, а он не установлен</b>",
         "developer": "\n🧑‍💻 <b>Разработчик: </b><code>{}</code>",
-        "p_presets": "Пресет",
-        "p_presets_note": "Набор модулей из репозитория, который загружается при запуске, как в .dlpreset. Ваши модули хранятся отдельно",
-        "p_preset": "Сейчас",
-        "p_preset_use": "Переключить на {}",
-        "p_preset_confirm": "Переключить на пресет {}? Список установленных и выгруженных модулей сбросится, затем перезапустите юзербот",
-        "p_preset_missing": "Пресет {} не найден в репозитории",
         "p_restart": "Сохранено, перезапустите юзербот на вкладке «Статус»",
         "p_installed": "Установлено модулей",
         "p_clear": "Удалить все установленные модули",
-        "p_clear_confirm": "Удалить все установленные модули и отключить пресет? Затем перезапустите юзербот",
+        "p_clear_confirm": "Удалить все установленные модули? Затем перезапустите юзербот",
         "p_clear_note": "Как .clearmodules. Устанавливать и выгружать модули можно на вкладке «Модули»",
     }
 
@@ -323,24 +303,11 @@ class LoaderMod(loader.Module):
     miniapp_icon = "📦"
 
     def miniapp_page(self) -> list:
-        """Preset and removing all modules"""
+        """Removing all modules"""
         s = self.strings
-        chosen = self._db.get(__name__, "chosen_preset", None)
-        current = "minimal" if chosen in (None, "none") else chosen  # see get_repo_list
         installed = self._db.get(__name__, "loaded_modules", [])
 
         return [
-            ui.section(
-                ui.row(s("p_preset"), current),
-                *[
-                    ui.button(f"preset:{preset}", s("p_preset_use").format(preset),
-                              functools.partial(self._p_preset, preset), confirm=s("p_preset_confirm").format(preset))
-                    for preset in ("minimal", "full")
-                    if preset != current
-                ],
-                title=s("p_presets"),
-                note=s("p_presets_note"),
-            ),
             ui.section(
                 ui.row(s("p_installed"), len(installed)),
                 ui.button("clear", s("p_clear"), self._p_clear, style="danger", confirm=s("p_clear_confirm")),
@@ -348,44 +315,9 @@ class LoaderMod(loader.Module):
             ),
         ]
 
-    async def _p_preset(self, preset: str) -> str:
-        try:
-            found = await self._set_preset(preset)
-        except requests.exceptions.RequestException:
-            found = False
-
-        if not found:
-            raise ui.UIError(self.strings("p_preset_missing").format(preset))
-
-        # Same as .dlpreset, but the restart is left to the Status tab
-        return self.strings("p_restart")
-
     def _p_clear(self) -> str:
-        self._clear_modules()
+        self._db.set(__name__, "loaded_modules", [])
         return self.strings("p_restart")
-
-    # ------------------------------------- shared by commands and the page
-
-    async def _set_preset(self, preset: str) -> bool:
-        """Choose preset and reset the module lists. `False` if the repo has
-        no such preset, other network errors are raised"""
-        try:
-            await self.get_repo_list(preset)
-        except requests.exceptions.HTTPError as e:
-            if e.response is not None and e.response.status_code == 404:
-                return False
-
-            raise
-
-        self._db.set(__name__, "chosen_preset", preset)
-        self._db.set(__name__, "loaded_modules", [])
-        self._db.set(__name__, "unloaded_modules", [])
-        return True
-
-    def _clear_modules(self) -> None:
-        self._db.set(__name__, "loaded_modules", [])
-        self._db.set(__name__, "unloaded_modules", [])
-        self._db.set(__name__, "chosen_preset", "none")
 
     def __init__(self):
         super().__init__()
@@ -401,7 +333,7 @@ class LoaderMod(loader.Module):
         if args := utils.get_args(message):
             await self.install(args[0], await self._show_loading(message))
         else:
-            text = utils.escape_html("\n".join(await self.get_repo_list("full")))
+            text = utils.escape_html("\n".join(await self.get_repo_list()))
             await utils.answer(
                 message,
                 (
@@ -412,42 +344,9 @@ class LoaderMod(loader.Module):
                 ),
             )
 
-    @loader.owner
-    async def dlpresetcmd(self, message: Message) -> None:
-        """Set preset. Defaults to full"""
-        args = utils.get_args(message)
-
-        if not args:
-            await utils.answer(message, self.strings("select_preset", message))
-            return
-
-        if not await self._set_preset(args[0]):
-            await utils.answer(message, self.strings("no_preset", message))
-            return
-
-        await utils.answer(message, self.strings("preset_loaded", message))
-        await self.allmodules.commands["restart"](await message.reply("_"))
-
-    async def _get_modules_to_load(self):
-        try:
-            todo = await self.get_repo_list(
-                self._db.get(__name__, "chosen_preset", None)
-            )
-        except Exception:
-            # Without the network the preset is unknown, but own modules
-            # still have to be tried
-            logger.exception("Can't get the preset from the module repo")
-            todo = set()
-
-        todo = todo.difference(self._db.get(__name__, "unloaded_modules", []))
-        todo.update(self._db.get(__name__, "loaded_modules", []))
-        return todo
-
-    async def get_repo_list(self, preset=None):
-        if preset is None or preset == "none":
-            preset = "minimal"
-
-        r = await http_get(self._repo_url(preset + ".txt"))
+    async def get_repo_list(self):
+        """Names of all modules in the module repo"""
+        r = await http_get(self._repo_url("full.txt"))
         r.raise_for_status()
         return set(filter(lambda x: x, r.text.split("\n")))
 
@@ -492,8 +391,6 @@ class LoaderMod(loader.Module):
             without_prefix
         )
         self._db.set(__name__, "loaded_modules", list(it))
-        it = set(self._db.get(__name__, "unloaded_modules", [])).union(without_prefix)
-        self._db.set(__name__, "unloaded_modules", list(it))
 
         return bool(worked)
 
@@ -874,14 +771,14 @@ class LoaderMod(loader.Module):
     @loader.owner
     async def clearmodulescmd(self, message: Message) -> None:
         """Delete all installed modules"""
-        self._clear_modules()
+        self._db.set(__name__, "loaded_modules", [])
 
         await utils.answer(message, self.strings("all_modules_deleted", message))
 
         await self.allmodules.commands["restart"](await message.reply("_"))
 
     async def _update_modules(self):
-        todo = await self._get_modules_to_load()
+        todo = set(self._db.get(__name__, "loaded_modules", []))
 
         await gather_logged(*[self.download_and_install(mod) for mod in todo])
 
