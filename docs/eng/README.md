@@ -61,10 +61,6 @@ It works over a free Cloudflare tunnel, no domain needed.
 
 For your own domain: on a server, Caddy or nginx in front of the panel and `"miniapp_url"` in `config.json`; in Docker, a `.env` file that either starts a Caddy container or lets the host's nginx proxy to the panel. Examples are in the [mini app guide](miniapp.md#panel-address).
 
-## Updating
-
-`.update` in Telegram or the update button in the panel. Your own edits to the code may be lost.
-
 ## Security
 
 - Don't share `*.session`, `api_token.txt` and `config-*.json`: they give access to the account and the bot.
