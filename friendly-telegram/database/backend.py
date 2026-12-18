@@ -3,7 +3,7 @@ import logging
 
 
 from telethon.tl.custom import Message as CustomMessage
-from telethon.tl.functions.channels import CreateChannelRequest, EditTitleRequest
+from telethon.tl.functions.channels import CreateChannelRequest
 from telethon.tl.types import Message
 import json
 import os
@@ -97,29 +97,7 @@ class CloudBackend:
             data = "{}"
 
         if not is_base_saved:
-            chat = [
-                chat
-                async for chat in self._client.iter_dialogs(None, ignore_migrated=True)
-                if chat.name == f"friendly-{self._me.user_id}-data" and chat.is_channel
-            ]
-            if not chat:
-                await self.do_upload(data)
-                return data
-            await self._client(
-                EditTitleRequest(channel=chat[0], title=f"old-{self._me.user_id}-data")
-            )
-            logger.info("Syncing database...")
-            msgs = self._client.iter_messages(entity=chat[0], reverse=True)
-
-            data = ""
-            lastdata = ""
-
-            async for msg in msgs:
-                if isinstance(msg, Message):
-                    data += lastdata
-                    lastdata = msg.message
-                else:
-                    logger.debug(f"Found service message {msg}")
+            # A new (or moved aside) database: the file exists from the start
             await self.do_upload(data)
 
         return data
@@ -152,12 +130,8 @@ class CloudBackend:
 
     @staticmethod
     def _pretty(data):
-        # Human-readable file: indented, non-ASCII (Cyrillic, emoji) kept as is.
-        # Data that isn't valid JSON (legacy channel migration) is written raw
-        try:
-            return json.dumps(json.loads(data or "{}"), indent=2, ensure_ascii=False) + "\n"
-        except ValueError:
-            return data
+        # Human-readable file: indented, non-ASCII (Cyrillic, emoji) kept as is
+        return json.dumps(json.loads(data or "{}"), indent=2, ensure_ascii=False) + "\n"
 
     async def store_asset(self, message):
         if not self._assets:
