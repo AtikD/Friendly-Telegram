@@ -22,6 +22,7 @@ import atexit
 import functools
 import logging
 import os
+import subprocess
 import sys
 import telethon
 
@@ -339,6 +340,8 @@ class UpdaterMod(loader.Module):
             # Restart with old dependencies may break the userbot
             return await utils.answer(message, self.strings("deps_failed", message))
 
+        # The restart starts the tunnel again, with the new binary
+        await utils.run_sync(update_cloudflared)
         await self.restart_common(message)
 
     @loader.unrestricted
@@ -472,6 +475,41 @@ def image_changed(old, new) -> bool:
         and old != new
         and any("Dockerfile" in (d.a_path, d.b_path) for d in old.diff(new))
     )
+
+
+CLOUDFLARED_UPDATE_TIMEOUT = 120
+
+
+def update_cloudflared() -> None:
+    """`cloudflared update`: install.sh downloads cloudflared once, and old
+    versions stop being supported by Cloudflare at some point. Never fails
+    the update of the userbot. In Docker the image brings it, on Windows and
+    for a package manager's install cloudflared doesn't update itself"""
+    if os.environ.get("FTG_DOCKER") == "1" or os.name == "nt":
+        return
+
+    binary = miniapp.tunnel.find_cloudflared()
+    if binary is None:
+        return
+
+    try:
+        # Not a terminal: cloudflared refuses to update from a shell
+        result = subprocess.run(
+            [binary, "update"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=CLOUDFLARED_UPDATE_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning(f"Can't update cloudflared: {e}")
+        return
+
+    output = (result.stderr or result.stdout).strip().splitlines()
+    if result.returncode == 11:  # updated
+        logger.info(f"cloudflared is updated: {output[-1] if output else ''}")
+    elif result.returncode != 0:
+        logger.info(f"cloudflared is not updated (exit {result.returncode}): {output[-1] if output else ''}")
 
 
 def under_launcher() -> bool:

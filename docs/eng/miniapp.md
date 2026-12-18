@@ -42,7 +42,7 @@ The panel and the userbot share one language: the "Language" choice on the "Stat
 
 The panel server listens only on `127.0.0.1:<port>` (in Docker with an own domain, also on the containers' internal network, for Caddy). The port is stored in `config.json` in the repository root (key `port`). On the first start a free random port is chosen; the `--port N` flag sets a different one and saves it too.
 
-**Cloudflare quick tunnel** (default). The userbot starts `cloudflared` and gets an address like `https://….trycloudflare.com`. The address changes after every restart, but the bot's menu button is updated automatically. `install.sh` puts `cloudflared` into `~/.local/bin`. If it is missing, there is a warning in the log and the panel has no address.
+**Cloudflare quick tunnel** (default). The userbot starts `cloudflared` and gets an address like `https://….trycloudflare.com`. The address changes after every restart, but the bot's menu button is updated automatically. `install.sh` puts `cloudflared` into `~/.local/bin`, and `.update` updates it (`cloudflared update`). If it is missing, there is a warning in the log and the panel has no address.
 
 **Own domain.** `install.sh` sets it up itself: it asks for the domain (or takes `--domain`), saves `miniapp_url` and a fixed port in `config.json`, and puts Caddy in front of the panel. If the server already has a web server, the installer doesn't touch it and prints what to add. By hand: point the domain's A record to the server, put an HTTPS proxy to `127.0.0.1:<port>` in front of the panel and add to `config.json`:
 
