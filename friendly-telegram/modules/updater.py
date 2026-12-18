@@ -26,6 +26,7 @@ import subprocess
 import sys
 import telethon
 
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from git import Repo, GitCommandError
 from telethon.tl.types import Message
 
@@ -40,6 +41,12 @@ DEPENDENCY_FILES = {"pyproject.toml", "uv.lock"}
 # `.update` or the panel's check forever
 FETCH_TIMEOUT = 30
 PULL_TIMEOUT = 120
+# New version notices: the first check a bit after the start, then hourly.
+# Each new version is told about once (`notified_commit` in the database)
+UPDATE_CHECK_DELAY = 5 * 60
+UPDATE_CHECK_INTERVAL = 60 * 60
+UPDATE_NOTICE_COMMITS = 10
+UPDATE_NOW_DATA = "ftg_update_now"
 # Local edits that `.update` puts aside (`git stash`) while it pulls
 STASH_MESSAGE = "local changes, put aside by .update"
 STASH_IDENTITY = {
@@ -64,6 +71,12 @@ class UpdaterMod(loader.Module):
         "success": "✅ <b>Restart successful!</b>",
         "started": "🟢 <b>Userbot started</b>\nVersion <code>{}</code>",
         "restarted": "🔄 <b>Userbot restarted</b>\nVersion <code>{}</code>",
+        "new_version": "🆕 <b>An update is out</b>, new commits: {}\n\n{}",
+        "more_commits": "…and {} more",
+        "btn_update": "🔄 Update",
+        "updating_now": "Updating, the result will be in Saved Messages",
+        "_cfg_doc_notify_updates": "Tell in the bot's chat about each new version",
+        "update_failed_short": "Update failed, see the logs",
         "update_failed": (
             "🚫 <b>Update failed: can't pull from git.</b>\n"
             "<code>{}</code>"
@@ -112,6 +125,12 @@ class UpdaterMod(loader.Module):
         "success": "✅ <b>Перезапуск выполнен!</b>",
         "started": "🟢 <b>Юзербот запущен</b>\nВерсия <code>{}</code>",
         "restarted": "🔄 <b>Юзербот перезапущен</b>\nВерсия <code>{}</code>",
+        "new_version": "🆕 <b>Вышло обновление</b>, новых коммитов: {}\n\n{}",
+        "more_commits": "…и ещё {}",
+        "btn_update": "🔄 Обновить",
+        "updating_now": "Обновляю, результат будет в «Избранном»",
+        "_cfg_doc_notify_updates": "Сообщать в чате с ботом о каждой новой версии",
+        "update_failed_short": "Не удалось обновиться, смотрите логи",
         "restarting_caption": "🔄 <b>Перезапуск...</b>",
         "downloading": "🔄 <b>Загружаю обновления...</b>",
         "installing": "🔁 <b>Устанавливаю обновления...</b>",
@@ -355,6 +374,88 @@ class UpdaterMod(loader.Module):
             self.strings("source", message).format(utils.escape_html(origin)),
         )
 
+    def __init__(self):
+        self.config = loader.ModuleConfig(
+            "notify_updates",
+            True,
+            lambda: self.strings("_cfg_doc_notify_updates"),
+        )
+        self._watch_task = None
+
+    async def on_unload(self) -> None:
+        if self._watch_task is not None:
+            self._watch_task.cancel()
+
+    # ------------------------------------------------- new version notices
+
+    def _new_commits(self) -> list:
+        """Fetch and return the commits the running build doesn't have,
+        newest first. Blocking"""
+        repo = self._p_repo()
+        repo.remote("origin").fetch(kill_after_timeout=FETCH_TIMEOUT)
+        return main.commits_behind(repo)
+
+    async def _watch_updates(self) -> None:
+        """Once per new version: when `origin` gets commits that weren't told
+        about yet, the owner gets them in the bot's chat with an Update button"""
+        await asyncio.sleep(UPDATE_CHECK_DELAY)
+        while True:
+            try:
+                await self._check_new_version()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # no network, not a git clone
+                logger.debug(f"Can't check for a new version: {e}")
+            await asyncio.sleep(UPDATE_CHECK_INTERVAL)
+
+    async def _check_new_version(self) -> bool:
+        """Tell about the newest commit of `origin` once. Returns True if told"""
+        if not self.config["notify_updates"] or not getattr(self.inline, "init_complete", False):
+            return False
+
+        commits = await utils.run_sync(self._new_commits)
+        if not commits or commits[0].hexsha == self._db.get(__name__, "notified_commit"):
+            return False
+
+        lines = [
+            "• " + utils.escape_html(c.summary)
+            for c in commits[:UPDATE_NOTICE_COMMITS]
+        ]
+        if len(commits) > UPDATE_NOTICE_COMMITS:
+            lines.append(self.strings("more_commits").format(len(commits) - UPDATE_NOTICE_COMMITS))
+
+        await self.inline.bot.send_message(
+            chat_id=self._me.id,
+            text=self.strings("new_version").format(len(commits), "\n".join(lines)),
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(
+                    text=self.strings("btn_update"), callback_data=UPDATE_NOW_DATA,
+                )]]
+            ),
+        )
+        self._db.set(__name__, "notified_commit", commits[0].hexsha)
+        return True
+
+    async def update_now_callback_handler(self, call) -> None:
+        """The Update button of a new version notice (owner only)"""
+        if call.data != UPDATE_NOW_DATA:
+            return
+
+        await call.answer(self.strings("updating_now"), show_alert=True)
+        try:
+            await call.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass  # Too old to be edited: the update goes anyway
+
+        # A real command message, like the buttons of `.settings`: the update
+        # reports to it and edits it after the restart
+        m = await self._client.send_message("me", f"{utils.get_prefix(self._db)}update")
+        try:
+            await self.updatecmd(m)
+        except Exception:
+            logger.exception("Update from the new version notice failed")
+            await utils.answer(m, self.strings("update_failed_short"))
+
     async def client_ready(self, client, db):
         self._db = db
         self._me = await client.get_me()
@@ -375,6 +476,8 @@ class UpdaterMod(loader.Module):
 
         # Don't hold up the startup of other modules with a Bot API call
         asyncio.ensure_future(self._notify_start(restarted))
+        if self._watch_task is None:
+            self._watch_task = asyncio.ensure_future(self._watch_updates())
 
     async def _notify_start(self, restarted: bool) -> None:
         """Tell the owner in the bot's PM that the userbot is up"""
