@@ -19,6 +19,8 @@ docker compose up -d
 
 Logs: `docker compose logs -f`. Stop the container before any `docker compose run`.
 
+Update with `.update`, like with the other ways to install. Rebuild the image only when the userbot says so after `.update`: that happens when the tools in the image change (Python, uv, cloudflared).
+
 Own domain for the panel (the address stays the same across restarts): before `docker compose up -d`, create `.env` next to `docker-compose.yml`. Compose starts Caddy, which gets the certificate itself. The domain's A record must point to the server, and ports 80 and 443 must be open. If the server already has nginx, see [the panel](miniapp.md#panel-address).
 
 ```

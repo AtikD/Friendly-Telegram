@@ -20,7 +20,9 @@
 # docker-compose.yml mounts as a named volume. Docker fills the volume from
 # the image only when it is created, so later updates come with `.update`
 # (git pull + uv sync inside the volume), like on a VPS installed by
-# install.sh. Rebuilding the image updates only the tools above.
+# install.sh. Rebuilding the image updates only the tools above: the
+# entrypoint is run from /app too, so `.update` brings it. The userbot says
+# after `.update` when this file changed and the image needs a rebuild.
 
 ARG PYTHON_VERSION=3.12
 ARG UV_VERSION=0.14
@@ -37,7 +39,7 @@ RUN apt-get update \
 
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=cloudflared /usr/local/bin/cloudflared /usr/local/bin/cloudflared
-# Outside /app, so a rebuilt image brings a new one to an existing volume
+# A fallback for a volume without one (an archive build cut it out)
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # The userbot refuses to run as root without --root
@@ -46,9 +48,11 @@ RUN useradd --create-home --uid "${UID}" --shell /bin/bash ftg \
     && install -d -o ftg -g ftg /app
 
 # The image's Python is used, uv must not download its own
+# FTG_DOCKER: the updater tells when a new Dockerfile needs a rebuild
 ENV UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy \
     PYTHONUNBUFFERED=1 \
+    FTG_DOCKER=1 \
     PATH=/app/.venv/bin:$PATH
 
 USER ftg
@@ -66,4 +70,5 @@ COPY --chown=ftg:ftg . .
 ARG REPO_URL=https://github.com/AtikD/Friendly-Telegram
 RUN if [ -d .git ]; then git remote set-url origin "${REPO_URL}"; fi
 
-ENTRYPOINT ["docker-entrypoint.sh"]
+# The entrypoint of the volume (updated by `.update`), else the image's one
+ENTRYPOINT ["bash", "-c", "f=/app/docker-entrypoint.sh; [ -f \"$f\" ] || f=/usr/local/bin/docker-entrypoint.sh; exec bash \"$f\" \"$@\"", "docker-entrypoint"]

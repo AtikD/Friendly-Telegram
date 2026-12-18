@@ -76,6 +76,12 @@ class UpdaterMod(loader.Module):
             "The update is installed, your edits are kept in git: "
             "<code>git stash list</code>, <code>git stash show -p</code> in the userbot's folder."
         ),
+        "rebuild_image": (
+            "🐳 <b>The Docker image changed in this update.</b>\n"
+            "The userbot works, but to get the new tools rebuild the image next to "
+            "<code>docker-compose.yml</code>: "
+            "<code>docker compose build && docker compose up -d</code>"
+        ),
         "deps_failed": (
             "⚠️ <b>Code is updated, but dependencies were not installed.</b>\n"
             "Run <code>uv sync --frozen --inexact --no-dev --extra speedups</code> "
@@ -121,6 +127,12 @@ class UpdaterMod(loader.Module):
             "⚠️ <b>Ваши правки файлов юзербота конфликтуют с обновлением.</b>\n"
             "Обновление установлено, правки сохранены в git: "
             "<code>git stash list</code>, <code>git stash show -p</code> в папке юзербота."
+        ),
+        "rebuild_image": (
+            "🐳 <b>В этом обновлении изменился образ Docker.</b>\n"
+            "Юзербот работает, но чтобы получить новые инструменты, пересоберите образ "
+            "рядом с <code>docker-compose.yml</code>: "
+            "<code>docker compose build && docker compose up -d</code>"
         ),
         "deps_failed": (
             "⚠️ <b>Код обновлён, но зависимости не установились.</b>\n"
@@ -244,16 +256,22 @@ class UpdaterMod(loader.Module):
 
     async def download_common(self, message: Message = None) -> bool:
         """Pull updates from git, keeping local edits. Returns `True` if
-        dependencies changed. If the edits conflict with the update, says
-        where they are kept in the chat of `message`"""
-        changed, stashed = await utils.run_sync(
-            pull_keeping_changes, Repo(os.path.dirname(utils.get_base_dir()))
-        )
-        if stashed and message is not None:
+        dependencies changed. In the chat of `message` says where the edits
+        are kept if they conflict with the update, and in Docker that the
+        image needs a rebuild if the Dockerfile changed"""
+        repo = Repo(os.path.dirname(utils.get_base_dir()))
+        old = repo.head.commit
+        changed, stashed = await utils.run_sync(pull_keeping_changes, repo)
+        notes = []
+        if stashed:
+            notes.append("stashed")
+        if image_changed(old, repo.head.commit):
+            notes.append("rebuild_image")
+        for note in notes if message is not None else []:
             try:
-                await message.respond(self.strings("stashed", message))
+                await message.respond(self.strings(note, message))
             except Exception:
-                logger.debug("Can't tell about the stashed changes", exc_info=True)
+                logger.debug(f"Can't send the {note} note", exc_info=True)
         return changed
 
     @staticmethod
@@ -442,6 +460,17 @@ def pull_changed_deps(repo: Repo) -> bool:
     return old != new and any(
         d.a_path in DEPENDENCY_FILES or d.b_path in DEPENDENCY_FILES
         for d in old.diff(new)
+    )
+
+
+def image_changed(old, new) -> bool:
+    """In Docker the code and the entrypoint come with `.update`, but the
+    tools (Python, uv, cloudflared, git, ffmpeg) are in the image: a changed
+    Dockerfile needs `docker compose build`"""
+    return (
+        os.environ.get("FTG_DOCKER") == "1"
+        and old != new
+        and any("Dockerfile" in (d.a_path, d.b_path) for d in old.diff(new))
     )
 
 
