@@ -2,12 +2,6 @@
 
 A module is a Python file with one class. The userbot loads it, registers the class's commands and calls its handlers. This guide describes how a module is built and what it can use.
 
-Other guides:
-
-- [packages.md](packages.md) — a module of several files (a folder with `__init__.py`, a `.zip` archive);
-- [inline.md](inline.md) — forms with buttons, galleries and inline commands through the bot;
-- [miniapp.md](miniapp.md) — a module's own page in the control panel.
-
 ## Example
 
 ```python
