@@ -20,8 +20,6 @@ dependencies = [
     "babel>=2.18.0",
     # Eval
     "meval>=2.5",
-    # Console configurator
-    "pythondialog>=3.5.3",
 ]
 
 [project.optional-dependencies]

@@ -19,98 +19,48 @@
 
 # flake8: noqa: T001
 
-"""Console dialog that asks for the API id and hash on the first start.
+"""Asks for the API id and hash in the console on the first start.
 Everything else is set up in the mini app panel"""
 
-import locale
 import os
 import string
-import sys
-
-from dialog import Dialog, ExecutableNotFound
 
 from . import utils
 
 
-def _safe_input(*args, **kwargs):
-    """`input()`, where Ctrl+C and the end of the input mean "cancel" (`None`)"""
+def _safe_input(prompt):
+    """`input()`, where Ctrl+C, the end of the input and an empty answer mean
+    "cancel" (`None`)"""
     try:
-        return input(*args, **kwargs)
+        return input(prompt).strip() or None
     except (KeyboardInterrupt, EOFError):
         print()
         return None
-
-
-class TDialog:
-    """The part of dialog.Dialog used here, without external dependencies"""
-
-    OK = True
-    NOT_OK = False
-
-    def __init__(self):
-        self._title = ""
-
-    def inputbox(self, query):
-        """Get a text input of the query"""
-
-        print(self._title)
-        print()
-        print()
-        print(query)
-        print()
-        inp = _safe_input("Please enter your response, or type nothing to cancel: ")
-        if inp == "" or inp is None:
-            return self.NOT_OK, "Cancelled"
-        return self.OK, inp
-
-    def msgbox(self, msg):
-        """Print some info"""
-
-        print(self._title)
-        print()
-        print()
-        print(msg)
-        return self.OK
-
-    def set_background_title(self, title):
-        """Set the internal variable"""
-        self._title = title
-
-
-if sys.stdout.isatty():
-    try:
-        DIALOG = Dialog(dialog="dialog", autowidgetsize=True)
-        locale.setlocale(locale.LC_ALL, "")
-    except (ExecutableNotFound, locale.Error):
-        # Fall back to a terminal based configurator.
-        DIALOG = TDialog()
-else:
-    DIALOG = TDialog()
 
 
 def run(data_root):
     """Ask for the API id and hash and save them to `api_token.txt`.
     Returns True if saved, False if they were wrong (asked again), None if
     cancelled"""
-    DIALOG.set_background_title("Userbot Configuration")
-    return api_config(data_root)
+    print()
+    print("Userbot configuration: the API id and hash of your Telegram app,")
+    print("from https://my.telegram.org/apps (an empty answer cancels)")
+    print()
 
-
-def api_config(data_root):
-    """Request API config from user and set"""
-    code, hash_value = DIALOG.inputbox("Enter your API Hash")
-    if code != DIALOG.OK:
+    hash_value = _safe_input("API hash: ")
+    if hash_value is None:
         return None
 
     if len(hash_value) != 32 or any(it not in string.hexdigits for it in hash_value):
-        DIALOG.msgbox("Invalid hash")
+        print("Invalid hash: it is 32 hex characters")
         return False
 
-    code, id_value = DIALOG.inputbox("Enter your API ID")
-    if code != DIALOG.OK:
+    id_value = _safe_input("API ID: ")
+    if id_value is None:
         return None
-    if not id_value or any(it not in string.digits for it in id_value):
-        DIALOG.msgbox("Invalid ID")
+
+    if any(it not in string.digits for it in id_value):
+        print("Invalid ID: it is a number")
         return False
 
     with open(
@@ -119,5 +69,5 @@ def api_config(data_root):
     ) as file:
         file.write(id_value + "\n" + hash_value)
 
-    DIALOG.msgbox("API Token and ID set.")
+    print("API ID and hash are saved")
     return True

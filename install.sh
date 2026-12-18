@@ -112,23 +112,23 @@ fi
 
 # Packages the installer and the userbot can't work without
 has_required_packages() {
-	command -v git >/dev/null && command -v curl >/dev/null && command -v dialog >/dev/null &&
+	command -v git >/dev/null && command -v curl >/dev/null &&
 		{ [ -e /etc/ssl/certs/ca-certificates.crt ] || [ -e /etc/pki/tls/certs/ca-bundle.crt ]; }
 }
 
 install_packages() {
 	if command -v apt-get >/dev/null; then
 		quiet $SUDO apt-get update || return 1
-		quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ca-certificates ffmpeg dialog
+		quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ca-certificates ffmpeg
 	elif command -v dnf >/dev/null; then
-		quiet $SUDO dnf install -y git curl ca-certificates dialog || return 1
+		quiet $SUDO dnf install -y git curl ca-certificates || return 1
 		# ffmpeg is in RPM Fusion on Fedora/RHEL, so it is optional
 		quiet $SUDO dnf install -y ffmpeg || warn "ffmpeg not installed: modules with '# scope: ffmpeg' won't load."
 	elif command -v pacman >/dev/null; then
 		# Not -Sy: refreshing the package lists without upgrading the system
 		# is a partial upgrade, which breaks Arch. With old lists the
 		# download fails: run `pacman -Syu` and start the installer again
-		quiet $SUDO pacman -S --noconfirm --needed git curl ca-certificates ffmpeg dialog
+		quiet $SUDO pacman -S --noconfirm --needed git curl ca-certificates ffmpeg
 	else
 		die "Unsupported distro: apt, dnf or pacman is required."
 	fi

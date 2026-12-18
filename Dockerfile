@@ -30,9 +30,9 @@ FROM cloudflare/cloudflared:latest AS cloudflared
 
 FROM python:${PYTHON_VERSION}-slim
 
-# git: updater and gitpython; dialog: asks for the API id/hash on the first login; ffmpeg: `# scope: ffmpeg`
+# git: updater and gitpython; ffmpeg: `# scope: ffmpeg`
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ffmpeg dialog ca-certificates \
+    && apt-get install -y --no-install-recommends git ffmpeg ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=uv /uv /uvx /usr/local/bin/
