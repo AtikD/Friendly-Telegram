@@ -8,11 +8,18 @@
 #
 # Panel address. Without settings it is a free Cloudflare quick tunnel.
 # For an own domain, point its DNS A record to this server and put into `.env`
-# next to this file:
-#     MINIAPP_URL=https://panel.example.com
-#     COMPOSE_PROFILES=domain
-# Then `docker compose up -d` also starts Caddy, which gets the HTTPS
-# certificate by itself (ports 80 and 443 must be free and open).
+# next to this file one of:
+#
+# 1. No web server on the host yet: Caddy in a container gets the HTTPS
+#    certificate by itself (ports 80 and 443 must be free and open):
+#        MINIAPP_URL=https://panel.example.com
+#        COMPOSE_PROFILES=domain
+#
+# 2. The host already has nginx (or another web server) on 80/443: the panel
+#    is published on the host's 127.0.0.1:PANEL_PORT, and the host's web
+#    server proxies the domain to it (`proxy_pass http://127.0.0.1:8080;`):
+#        MINIAPP_URL=https://panel.example.com
+#        PANEL_PORT=8080
 
 services:
   userbot:
@@ -29,6 +36,11 @@ services:
       # published, and every API request needs Telegram's signed initData
       MINIAPP_HOST: ${MINIAPP_URL:+0.0.0.0}
       MINIAPP_PORT: "8080"
+    # Only for a web server on the host (option 2), and only on its loopback.
+    # Without PANEL_PORT Docker picks a random loopback port, which leads
+    # nowhere: then the panel listens on the container's own loopback
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-}:8080"
     volumes:
       - data:/app
 

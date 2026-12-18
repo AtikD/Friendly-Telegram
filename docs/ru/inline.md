@@ -162,7 +162,7 @@ async def unban_callback_handler(self, call: CallbackQuery) -> None:
 
 ## Права: `@allow` и `@restrict`
 
-`*_callback_handler` и `*_inline_handler` по умолчанию доступны только владельцам: самому аккаунту и группе `owner` из `.security`. Другим доступ открывают строки в докстринге:
+`*_callback_handler`, `*_inline_handler` и `*_bot_command` по умолчанию доступны только владельцам: самому аккаунту и группе `owner` из `.security`. Другим доступ открывают строки в докстринге:
 
 - `@allow: <правило>` — разрешить;
 - `@restrict: <правило>` — запретить. Запрет сильнее разрешения.
@@ -267,9 +267,26 @@ async def echo_inline_handler(self, query: GeekInlineQuery) -> None:
 
 Кнопки к своему результату можно собрать из тех же словарей через `self.inline._generate_markup(rows)` (так делает `geek_info.py`). Работают только кнопки `url` и `data`: кнопки `callback` и `input` без формы никуда не ведут.
 
+## Команды бота (`/команда`)
+
+Метод `<имя>_bot_command(self, message)` — команда бота `/<имя>` в личке с ботом (`aiogram.types.Message`; имя из `a-z`, `0-9` и `_`, до 32 символов). Доступ задаётся как у инлайн-обработчиков: по умолчанию только владельцам, остальным — через `@allow:`/`@restrict:`. На команду, которая пользователю не разрешена, бот не отвечает.
+
+Первая строка докстринга (без строк с `@`) — описание в меню команд бота. Перевод кладётся в `_bot_doc_<имя>` в `strings_ru` и других `strings_<язык>`.
+
+```python
+async def stats_bot_command(self, message: Message) -> None:
+    """
+    Статистика чата
+    @allow: sudo, support
+    """
+    await message.answer("…")
+```
+
+Каждый видит в меню только те команды, которые может выполнить: юзербот ставит списки через `setMyCommands` для всех и отдельно для владельцев, `sudo`, `support` и id из `@allow:`/`@restrict:`. Изменения модулей, групп и языка доходят до меню в течение полуминуты. Личный список Telegram принимает только после того, как пользователь запустил бота, до этого он видит общий. Так `geek_info.py` отвечает на `/start`.
+
 ## Сообщения боту
 
-Метод `aiogram_watcher(self, message)` получает каждое сообщение, которое пишут боту в личку (`aiogram.types.Message`). Так `geek_info.py` отвечает на `/start`. Сообщения, пришедшие до запуска бота, отсекайте сравнением `message.date.timestamp()` с `self.inline.started_at`.
+Метод `aiogram_watcher(self, message)` получает каждое сообщение, которое пишут боту в личку (`aiogram.types.Message`), в том числе команды. Сообщения, пришедшие до запуска бота, отсекайте сравнением `message.date.timestamp()` с `self.inline.started_at`.
 
 Сам бот — `self.inline.bot` (`aiogram.Bot`). Через него можно писать от имени бота, например владельцу в личку:
 

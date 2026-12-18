@@ -162,7 +162,7 @@ aiogram 3 methods accept only keyword arguments. If no handler answered the pres
 
 ## Permissions: `@allow` and `@restrict`
 
-`*_callback_handler` and `*_inline_handler` are available only to the owners by default: the account itself and the `owner` group from `.security`. Lines in the docstring open access to others:
+`*_callback_handler`, `*_inline_handler` and `*_bot_command` are available only to the owners by default: the account itself and the `owner` group from `.security`. Lines in the docstring open access to others:
 
 - `@allow: <rule>` — allow;
 - `@restrict: <rule>` — deny. A deny wins over an allow.
@@ -267,9 +267,26 @@ The docstring (without the `@` lines) is the command description. An empty `@bot
 
 You can build buttons for your own result from the same dicts with `self.inline._generate_markup(rows)` (this is what `geek_info.py` does). Only `url` and `data` buttons work: `callback` and `input` buttons lead nowhere without a form.
 
+## Bot commands (`/command`)
+
+A method `<name>_bot_command(self, message)` is the bot command `/<name>` in the bot's private chat (`aiogram.types.Message`; the name is `a-z`, `0-9` and `_`, up to 32 characters). Access is set like for inline handlers: owners only by default, others through `@allow:`/`@restrict:`. Others get no answer to a command they may not run.
+
+The first docstring line (without the `@` lines) is the description in the bot's command menu. A translation goes into `_bot_doc_<name>` of `strings_ru` and the other `strings_<lang>`.
+
+```python
+async def stats_bot_command(self, message: Message) -> None:
+    """
+    Chat statistics
+    @allow: sudo, support
+    """
+    await message.answer("…")
+```
+
+Every user sees in the menu only the commands they may run: the userbot sets the lists with `setMyCommands` for everyone and separately for the owners, `sudo`, `support` and the ids named in `@allow:`/`@restrict:`. Changes of modules, groups and the language reach the menu within half a minute. Telegram accepts a personal list only after the user has started the bot, so until then they see the list for everyone. This is how `geek_info.py` answers `/start`.
+
 ## Messages to the bot
 
-The method `aiogram_watcher(self, message)` gets every private message sent to the bot (`aiogram.types.Message`). This is how `geek_info.py` answers `/start`. Filter out messages that arrived before the bot started by comparing `message.date.timestamp()` with `self.inline.started_at`.
+The method `aiogram_watcher(self, message)` gets every private message sent to the bot (`aiogram.types.Message`), commands included. Filter out messages that arrived before the bot started by comparing `message.date.timestamp()` with `self.inline.started_at`.
 
 The bot itself is `self.inline.bot` (`aiogram.Bot`). You can use it to write as the bot, for example to the owner in private:
 

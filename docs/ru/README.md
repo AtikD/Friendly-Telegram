@@ -59,14 +59,7 @@ sudo systemctl start friendly-telegram
 
 Работает через бесплатный туннель Cloudflare, домен не нужен.
 
-Свой домен в Docker: положите рядом с `docker-compose.yml` файл `.env`, и `docker compose up -d` поднимет ещё и Caddy с HTTPS-сертификатом:
-
-```
-MINIAPP_URL=https://panel.example.com
-COMPOSE_PROFILES=domain
-```
-
-Свой домен на сервере: Caddy или nginx перед панелью и `"miniapp_url": "https://panel.example.com"` в `config.json`. Примеры для обоих — в [руководстве по панели](miniapp.md#адрес-панели).
+Для своего домена: на сервере — Caddy или nginx перед панелью и `"miniapp_url"` в `config.json`; в Docker — файл `.env`, который либо поднимает контейнер Caddy, либо даёт nginx хоста проксировать на панель. Примеры — в [руководстве по панели](miniapp.md#адрес-панели).
 
 ## Обновление
 

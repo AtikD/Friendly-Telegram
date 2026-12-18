@@ -59,14 +59,7 @@ Open it from the inline bot: the **Panel** menu button, or `/start` → **Contro
 
 It works over a free Cloudflare tunnel, no domain needed.
 
-Own domain in Docker: put a `.env` next to `docker-compose.yml`, and `docker compose up -d` also starts Caddy with an HTTPS certificate:
-
-```
-MINIAPP_URL=https://panel.example.com
-COMPOSE_PROFILES=domain
-```
-
-Own domain on a server: Caddy or nginx in front of the panel and `"miniapp_url": "https://panel.example.com"` in `config.json`. Examples for both are in the [mini app guide](miniapp.md#panel-address).
+For your own domain: on a server, Caddy or nginx in front of the panel and `"miniapp_url"` in `config.json`; in Docker, a `.env` file that either starts a Caddy container or lets the host's nginx proxy to the panel. Examples are in the [mini app guide](miniapp.md#panel-address).
 
 ## Updating
 

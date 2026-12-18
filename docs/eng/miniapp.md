@@ -74,14 +74,21 @@ server {
 }
 ```
 
-In Docker no proxy setup is needed. Put a `.env` file next to `docker-compose.yml`:
+In Docker the domain is set in a `.env` file next to `docker-compose.yml`. Without it the panel uses the tunnel.
+
+If the server has no web server yet, `docker compose up -d` starts a Caddy container, which gets the certificate by itself. Ports 80 and 443 must be free and open.
 
 ```
 MINIAPP_URL=https://panel.example.com
 COMPOSE_PROFILES=domain
 ```
 
-`docker compose up -d` then starts a Caddy container next to the userbot, which gets the certificate by itself. Ports 80 and 443 must be free and open. Without `.env` the panel uses the tunnel.
+If the server already has nginx (or another web server on 80/443), Caddy isn't needed. The panel is published only on the host's `127.0.0.1:8080`, and nginx proxies the domain to it, as in the example above, with `proxy_pass http://127.0.0.1:8080;`.
+
+```
+MINIAPP_URL=https://panel.example.com
+PANEL_PORT=8080
+```
 
 After a restart `cloudflared` isn't started, and the address is permanent. The address must start with `https://`, otherwise there is an error in the log and the panel falls back to the tunnel. It is one address for all accounts of the process: the panel tells accounts apart by the bot it was opened from.
 
