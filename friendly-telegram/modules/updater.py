@@ -39,6 +39,14 @@ DEPENDENCY_FILES = {"pyproject.toml", "uv.lock"}
 # `.update` or the panel's check forever
 FETCH_TIMEOUT = 30
 PULL_TIMEOUT = 120
+# Local edits that `.update` puts aside (`git stash`) while it pulls
+STASH_MESSAGE = "local changes, put aside by .update"
+STASH_IDENTITY = {
+    "GIT_AUTHOR_NAME": "userbot",
+    "GIT_AUTHOR_EMAIL": "userbot@localhost",
+    "GIT_COMMITTER_NAME": "userbot",
+    "GIT_COMMITTER_EMAIL": "userbot@localhost",
+}
 _restarting = False
 
 
@@ -67,6 +75,11 @@ class UpdaterMod(loader.Module):
         "no_access": (
             "🔒 <b>No access to the repository</b> <code>{}</code>\n"
             "It is private or gone, or this copy has no SSH key or token for it."
+        ),
+        "stashed": (
+            "⚠️ <b>Your edits of the userbot's files conflict with the update.</b>\n"
+            "The update is installed, your edits are kept in git: "
+            "<code>git stash list</code>, <code>git stash show -p</code> in the userbot's folder."
         ),
         "deps_failed": (
             "⚠️ <b>Code is updated, but dependencies were not installed.</b>\n"
@@ -113,6 +126,11 @@ class UpdaterMod(loader.Module):
         "no_access": (
             "🔒 <b>Нет доступа к репозиторию</b> <code>{}</code>\n"
             "Он приватный или удалён, либо у этой копии нет SSH-ключа или токена."
+        ),
+        "stashed": (
+            "⚠️ <b>Ваши правки файлов юзербота конфликтуют с обновлением.</b>\n"
+            "Обновление установлено, правки сохранены в git: "
+            "<code>git stash list</code>, <code>git stash show -p</code> в папке юзербота."
         ),
         "deps_failed": (
             "⚠️ <b>Код обновлён, но зависимости не установились.</b>\n"
@@ -231,7 +249,7 @@ class UpdaterMod(loader.Module):
         """Downloads userbot updates without a restart"""
         message = await utils.answer(message, self.strings("downloading", message))
         try:
-            req_update = await self.download_common()
+            req_update = await self.download_common(message[0])
         except GitCommandError as e:
             await utils.answer(message, self._git_failed(e, message))
             return
@@ -251,12 +269,19 @@ class UpdaterMod(loader.Module):
             )
         return self.strings("update_failed", message).format(utils.escape_html(str(error).strip()))
 
-    async def download_common(self) -> bool:
-        """Pull updates from git. Returns `True` if dependencies changed"""
-        return await utils.run_sync(self._pull)
-
-    def _pull(self) -> bool:
-        return pull_changed_deps(Repo(os.path.dirname(utils.get_base_dir())))
+    async def download_common(self, message: Message = None) -> bool:
+        """Pull updates from git, keeping local edits. Returns `True` if
+        dependencies changed. If the edits conflict with the update, says
+        where they are kept in the chat of `message`"""
+        changed, stashed = await utils.run_sync(
+            pull_keeping_changes, Repo(os.path.dirname(utils.get_base_dir()))
+        )
+        if stashed and message is not None:
+            try:
+                await message.respond(self.strings("stashed", message))
+            except Exception:
+                logger.debug("Can't tell about the stashed changes", exc_info=True)
+        return changed
 
     @staticmethod
     async def req_common() -> bool:
@@ -302,26 +327,16 @@ class UpdaterMod(loader.Module):
         return False
 
     @loader.owner
-    async def updatecmd(self, message: Message, hard: bool = False) -> None:
+    async def updatecmd(self, message: Message) -> None:
         """Downloads userbot updates and restarts it"""
-        if hard:
-            # Local changes break `git pull`, so drop them and try once more
-            await utils.run_sync(
-                Repo(os.path.dirname(utils.get_base_dir())).git.reset, "--hard", "HEAD"
-            )
-
         try:
             msgs = await utils.answer(message, self.strings("downloading", message))
         except telethon.errors.rpcerrorlist.MessageNotModifiedError:
             msgs = [message]
 
         try:
-            req_update = await self.download_common()
+            req_update = await self.download_common(msgs[0])
         except GitCommandError as e:
-            # Without access a reset won't help, and it would drop local changes
-            if not hard and not utils.git_no_access(e):
-                return await self.updatecmd(msgs[0], True)
-
             return await utils.answer(msgs, self._git_failed(e, message))
 
         try:
@@ -396,6 +411,50 @@ class UpdaterMod(loader.Module):
             self._db.get(__name__, "selfupdatemsg"),
             msg,
         )
+
+
+def pull_keeping_changes(repo: Repo) -> tuple:
+    """`pull_changed_deps` that keeps local edits of tracked files: they are
+    put aside (`git stash`) for the pull and put back after it. Returns
+    `(dependencies changed, edits left in the stash)`: the second is True when
+    the edits conflict with the update, which then wins. Nothing is lost:
+    the edits stay in `git stash list`"""
+    if not repo.is_dirty(untracked_files=False):
+        return pull_changed_deps(repo), False
+
+    # A stash is a commit: git needs a name for it, which a container or a
+    # fresh VPS may not have configured
+    with repo.git.custom_environment(**STASH_IDENTITY):
+        repo.git.stash("push", "-m", STASH_MESSAGE)
+        logger.warning("Local changes are put aside for the update (git stash)")
+        try:
+            changed = pull_changed_deps(repo)
+        except GitCommandError:
+            # Nothing was updated: the edits go back as they were
+            restore_stash(repo)
+            raise
+
+        if restore_stash(repo):
+            return changed, False
+
+    logger.warning(
+        "Local changes conflict with the update. The update is installed, "
+        "the changes are kept: `git stash list`, `git stash show -p`"
+    )
+    return changed, True
+
+
+def restore_stash(repo: Repo) -> bool:
+    """Put the newest stash back. On a conflict the working tree is set to
+    the commit, the stash stays. Returns whether it was put back"""
+    try:
+        repo.git.stash("pop")
+        return True
+    except GitCommandError:
+        # The stash isn't dropped when `pop` fails, so the edits are safe
+        # there: only the half-merged files with conflict markers go
+        repo.git.reset("--hard", "HEAD")
+        return False
 
 
 def pull_changed_deps(repo: Repo) -> bool:
