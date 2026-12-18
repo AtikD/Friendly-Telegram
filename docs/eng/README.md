@@ -4,13 +4,30 @@ A Telegram userbot: it runs as your account, and its commands come from modules.
 
 ## Installation
 
-On a Linux server, as a regular user with sudo:
+The main way is Docker. There are also installers for a Linux server (a systemd service) and for Windows. Any of them needs an API ID and hash from [my.telegram.org](https://my.telegram.org/apps).
+
+## Docker
+
+Docker and Docker Compose are required.
+
+```bash
+git clone https://github.com/AtikD/Friendly-Telegram && cd Friendly-Telegram
+docker compose build
+docker compose run --rm userbot --no-miniapp   # log in, then Ctrl+C
+docker compose up -d
+```
+
+Logs: `docker compose logs -f`. Stop the container before any `docker compose run`.
+
+## Linux server
+
+As a regular user with sudo:
 
 ```bash
 bash <(curl -Ls https://github.com/AtikD/Friendly-Telegram/raw/master/install.sh)
 ```
 
-The installer sets everything up, asks for the API ID and hash ([my.telegram.org](https://my.telegram.org/apps)) and logs in to Telegram. When the userbot prints its banner, press `Ctrl+C`: it keeps running as the `friendly-telegram` service.
+The installer sets everything up, asks for the API ID and hash and logs in to Telegram. When the userbot prints its banner, press `Ctrl+C`: it keeps running as the `friendly-telegram` service.
 
 Options: `--dir <path>` (install directory, `~/Friendly-Telegram` by default), `--no-service` (no systemd service).
 
@@ -31,17 +48,6 @@ Start-ScheduledTask Friendly-Telegram               # start
 ```
 
 To log in again, stop the task, run `powershell -ExecutionPolicy Bypass -File run.ps1` in `~\Friendly-Telegram`, log in, press `Ctrl+C` and start the task. Options: `-Dir <path>` (install directory), `-NoTask` (no scheduled task); to pass them, run `& ([scriptblock]::Create((irm https://github.com/AtikD/Friendly-Telegram/raw/master/install.ps1))) -NoTask`.
-
-## Docker
-
-```bash
-git clone https://github.com/AtikD/Friendly-Telegram && cd Friendly-Telegram
-docker compose build
-docker compose run --rm userbot --no-miniapp   # log in, then Ctrl+C
-docker compose up -d
-```
-
-Logs: `docker compose logs -f`. Stop the container before any `docker compose run`.
 
 ## Manual run
 

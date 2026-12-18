@@ -4,13 +4,30 @@
 
 ## Установка
 
-На Linux-сервере, от обычного пользователя с sudo:
+Основной способ — Docker. Есть ещё установщик для Linux-сервера (сервис systemd) и для Windows. Для любого понадобятся API ID и hash с [my.telegram.org](https://my.telegram.org/apps).
+
+## Docker
+
+Нужны Docker и Docker Compose.
+
+```bash
+git clone https://github.com/AtikD/Friendly-Telegram && cd Friendly-Telegram
+docker compose build
+docker compose run --rm userbot --no-miniapp   # вход, затем Ctrl+C
+docker compose up -d
+```
+
+Логи: `docker compose logs -f`. Перед любым `docker compose run` останавливайте контейнер.
+
+## Linux-сервер
+
+От обычного пользователя с sudo:
 
 ```bash
 bash <(curl -Ls https://github.com/AtikD/Friendly-Telegram/raw/master/install.sh)
 ```
 
-Установщик всё настроит, спросит API ID и hash ([my.telegram.org](https://my.telegram.org/apps)) и войдёт в Telegram. Когда юзербот покажет баннер, нажмите `Ctrl+C`: дальше он работает как сервис `friendly-telegram`.
+Установщик всё настроит, спросит API ID и hash и войдёт в Telegram. Когда юзербот покажет баннер, нажмите `Ctrl+C`: дальше он работает как сервис `friendly-telegram`.
 
 Параметры: `--dir <путь>` (папка установки, по умолчанию `~/Friendly-Telegram`), `--no-service` (без сервиса systemd).
 
@@ -31,17 +48,6 @@ Start-ScheduledTask Friendly-Telegram               # запустить
 ```
 
 Чтобы войти заново, остановите задачу, выполните `powershell -ExecutionPolicy Bypass -File run.ps1` в `~\Friendly-Telegram`, войдите, нажмите `Ctrl+C` и запустите задачу. Параметры: `-Dir <путь>` (папка установки), `-NoTask` (без задачи планировщика); чтобы их передать, запустите `& ([scriptblock]::Create((irm https://github.com/AtikD/Friendly-Telegram/raw/master/install.ps1))) -NoTask`.
-
-## Docker
-
-```bash
-git clone https://github.com/AtikD/Friendly-Telegram && cd Friendly-Telegram
-docker compose build
-docker compose run --rm userbot --no-miniapp   # вход, затем Ctrl+C
-docker compose up -d
-```
-
-Логи: `docker compose logs -f`. Перед любым `docker compose run` останавливайте контейнер.
 
 ## Запуск вручную
 
