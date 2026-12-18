@@ -67,3 +67,5 @@ jobs:
           if ($LASTEXITCODE -ne 78) { "exit code $LASTEXITCODE"; Get-Content userbot.log; exit 1 }
           Get-Content userbot.log
           if (-not (Select-String -Quiet -Path userbot.log -Pattern "Telegram login is needed")) { exit 1 }
+          # Actions ends the step with `exit $LASTEXITCODE`, which is still 78
+          exit 0
