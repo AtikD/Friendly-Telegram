@@ -73,8 +73,6 @@ sudo systemctl start friendly-telegram
 - [пакеты](packages.md): модули из нескольких файлов;
 - [мини-апп](miniapp.md): панель и страницы модулей.
 
-[English version](../eng/README.md)
-
 ## Лицензия
 
 [GNU AGPLv3](../../LICENSE). Форк, который ведёт AtikD, от [GeekTG](https://github.com/GeekTG/Friendly-Telegram), а тот — форк [Friendly-Telegram](https://gitlab.com/friendly-telegram/friendly-telegram).

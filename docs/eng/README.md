@@ -73,8 +73,6 @@ For your own domain: on a server, Caddy or nginx in front of the panel and `"min
 - [packages](packages.md): modules of several files;
 - [mini app](miniapp.md): the panel and module pages.
 
-[Русская версия](../ru/README.md)
-
 ## License
 
 [GNU AGPLv3](../../LICENSE). A fork, maintained by AtikD, of [GeekTG](https://github.com/GeekTG/Friendly-Telegram), which forks [Friendly-Telegram](https://gitlab.com/friendly-telegram/friendly-telegram).
