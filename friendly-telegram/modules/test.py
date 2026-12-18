@@ -35,8 +35,6 @@ class TestMod(loader.Module):
         "no_logs": "ℹ️ <b>You don't have any logs at verbosity {}.</b>",
         "logs_filename": "geektg-logs.txt",
         "logs_caption": "🗞 GeekTG logs with verbosity {}",
-        "suspend_invalid_time": "🚫 <b>Invalid time to suspend</b>",
-        "suspended": "🥶 <b>Bot suspended for</b> <code>{}</code> <b>seconds</b>",
         "results_ping": "⏱ <b>Ping:</b> <code>{}</code> <b>ms</b>",
         "btn_all": "👁 All",
         "btn_cancel": "🚫 Cancel",
@@ -57,21 +55,18 @@ class TestMod(loader.Module):
         "p_title": "Self-test",
         "p_ping": "Ping Telegram",
         "p_pong": "Ping: {} ms",
-        "p_note": "Logs are on the Logs tab. .suspend is not here: it freezes the whole userbot, the panel too",
+        "p_note": "Logs are on the Logs tab",
     }
 
     strings_ru = {
         "_cls_doc": "Логи и проверка юзербота",
         "_cmd_doc_dump": "<ответ> - Показать сообщение как объект Telethon",
         "_cmd_doc_logs": "<уровень> - Прислать логи\nНа уровнях ниже WARNING в них могут быть личные данные",
-        "_cmd_doc_suspend": "<секунды> - Приостановить юзербота",
         "_cmd_doc_ping": "Проверить скорость ответа",
         "results_ping": "⏱ <b>Пинг:</b> <code>{}</code> <b>мс</b>",
-        "suspended": "🥶 <b>Бот приостановлен на</b> <code>{}</code> <b>секунд</b>",
         "set_loglevel": "🚫 <b>Укажите уровень логов числом или словом</b>",
         "no_logs": "ℹ️ <b>На уровне {} логов нет.</b>",
         "logs_caption": "🗞 Логи GeekTG, уровень {}",
-        "suspend_invalid_time": "🚫 <b>Неверное время приостановки</b>",
         "btn_all": "👁 Все",
         "btn_cancel": "🚫 Отмена",
         "btn_send_anyway": "📤 Всё равно прислать",
@@ -90,7 +85,7 @@ class TestMod(loader.Module):
         "p_title": "Самопроверка",
         "p_ping": "Пинг до Telegram",
         "p_pong": "Пинг: {} мс",
-        "p_note": "Логи — на вкладке «Логи». .suspend здесь нет: он замораживает весь юзербот, вместе с панелью",
+        "p_note": "Логи — на вкладке «Логи»",
     }
 
     # ---------------------------------------------------------- mini app page
@@ -266,19 +261,6 @@ class TestMod(loader.Module):
                 logs,
                 caption=self.strings("logs_caption").format(named_lvl),
             )
-
-    @loader.owner
-    async def suspendcmd(self, message: Message) -> None:
-        """.suspend <time>
-        Suspends the bot for N seconds"""
-        try:
-            time_sleep = float(utils.get_args_raw(message))
-            await utils.answer(
-                message, self.strings("suspended", message).format(str(time_sleep))
-            )
-            time.sleep(time_sleep)
-        except ValueError:
-            await utils.answer(message, self.strings("suspend_invalid_time", message))
 
     async def pingcmd(self, message: Message) -> None:
         """Test your userbot ping"""
