@@ -59,10 +59,6 @@ class CoreMod(loader.Module):
         "lang_set": "<b>✅ Language changed</b>",
         "db_cleared": "<b>✅ Database cleared</b>",
         "who_user": "❓ <b>Specify a user: id or reply to their message</b>",
-        "geek": (
-            "🕶 <b>Congrats! You are Geek!</b>\n\n"
-            "<b>GeekTG version: {}.{}.{}</b>"
-        ),
     }
 
     # Texts of the page in the control panel (mini app): "p_" keys
@@ -119,7 +115,6 @@ class CoreMod(loader.Module):
 
     strings_ru = {
         "_cls_doc": "Основные настройки юзербота",
-        "_cmd_doc_ftgver": "Показать версию GeekTG",
         "_cmd_doc_blacklist": "[id] - Отключить юзербота в чате",
         "_cmd_doc_unblacklist": "[id] - Снова включить юзербота в чате",
         "_cmd_doc_blacklistuser": "[id] - Запретить пользователю выполнять команды",
@@ -155,10 +150,6 @@ class CoreMod(loader.Module):
         "packs_cleared": "<b>✅ Переводы удалены</b>",
         "db_cleared": "<b>✅ База данных очищена</b>",
         "who_user": "❓ <b>Укажите пользователя: ID или ответом на его сообщение</b>",
-        "geek": (
-            "🕶 <b>Поздравляем! Вы — Geek!</b>\n\n"
-            "<b>Версия GeekTG: {}.{}.{}</b>"
-        ),
         "what_prefix": "❓ <b>Какой префикс поставить?</b>",
         "prefix_incorrect": "🚫 <b>Префикс должен быть одним символом</b>",
         "prefix_set": (
@@ -400,10 +391,6 @@ class CoreMod(loader.Module):
 
         module = self.allmodules.get_classname(module)
         return f"{str(chatid)}.{module}" if module else chatid
-
-    async def ftgvercmd(self, message: Message) -> None:
-        """Get GeekTG version"""
-        await utils.answer(message, self.strings("geek").format(*main.__version__))
 
     async def blacklistcmd(self, message: Message) -> None:
         """.blacklist [id]
