@@ -593,7 +593,7 @@ class SecretMod(loader.Module):
 
 - `body` is the file bytes (a string is encoded as UTF-8), `type` is its MIME type without parameters (`text/html`, not `text/html; charset=utf-8`: for `text/*` the server adds `charset=utf-8` itself), `status` is the response code from 200 to 599.
 - `max_age` is how many seconds the browser may keep the file. By default the file isn't cached.
-- `path` arrives decoded. For paths with `.`, `..` or empty parts (`a//b`, `dir/`), with `\` or a null byte, the server answers 404 right away; the module doesn't get them.
+- `path` arrives decoded. For paths with `.`, `..` or empty parts (`a//b`, `dir/`), with `\`, `:` or a null byte, the server answers 404 right away; the module doesn't get them.
 - `None` instead of `Content` means a 404 response. If `miniapp_public` fails or returns something wrong (bytes instead of `Content`; a `type` with parameters; a bad `status`), the visitor gets an empty 500 response with the same security headers and no error text, and the traceback goes to the log.
 - If the module is loaded in several accounts of the process, the first one that returns something other than `None` answers.
 

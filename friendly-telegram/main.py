@@ -212,7 +212,11 @@ def get_phones(arguments):
         for phone in map(
             lambda f: f[18:-8],
             filter(
-                lambda f: f.startswith("friendly-telegram-") and f.endswith(".session"),
+                # `friendly-telegram.session` is a login without a phone
+                # given (Enter at the prompt): its phone is ""
+                lambda f: f == "friendly-telegram.session"
+                or f.startswith("friendly-telegram-")
+                and f.endswith(".session"),
                 os.listdir(arguments.data_root or BASE_DIR),
             ),
         )
@@ -296,6 +300,15 @@ def need_login(reason):
         "(or re-run the installer), then start the userbot again"
     )
     sys.exit(EXIT_NEED_LOGIN)
+
+
+def bad_api_token(arguments, interactive):
+    """Telegram rejected the API id/hash: ask for new ones, which needs a
+    terminal like the login does"""
+    if not interactive:
+        need_login("Telegram rejected the API id/hash")
+
+    run_config({}, arguments.data_root)
 
 
 def install_stop_handlers(loop, clients):
@@ -404,7 +417,7 @@ def main():  # noqa: C901
                     ).start()
                 ]
             except ValueError:
-                run_config({}, arguments.data_root)
+                bad_api_token(arguments, interactive)
                 return
 
             clients[-1].phone = phone  # for consistency
@@ -466,6 +479,12 @@ def main():  # noqa: C901
             # Telegram has invalidated this session (it was used from two
             # places at once). Keep the file for inspection, but don't use it
             dead = f"{session}.session.duplicated-{int(time.time())}"
+            try:
+                # Closes the session file: Windows doesn't rename an open one
+                loop.run_until_complete(client.disconnect())
+            except Exception:
+                logging.debug("Can't disconnect the revoked session", exc_info=True)
+
             os.replace(f"{session}.session", dead)
             logging.critical(
                 f"Session of {phone or 'unknown'} was used in two places at once "
@@ -474,7 +493,7 @@ def main():  # noqa: C901
             continue
         except (ValueError, ApiIdInvalidError):
             # Bad API hash/ID
-            run_config({}, arguments.data_root)
+            bad_api_token(arguments, interactive)
             return
         except PhoneNumberInvalidError:
             print(
@@ -510,13 +529,17 @@ def main():  # noqa: C901
     watcher = install_stop_handlers(loop, clients)
 
     loops = [amain_wrapper(client, clients, panel, arguments) for client in clients]
-    loop.run_until_complete(asyncio.gather(*loops))
+    started = loop.run_until_complete(asyncio.gather(*loops))
 
     if watcher is not None:
         watcher.cancel()
 
     if panel is not None:
         loop.run_until_complete(panel.stop())
+
+    if not all(started):
+        # Not 0: the supervisor (systemd, run.ps1) must start it again
+        sys.exit(1)
 
 
 def upstream_ref(repo) -> str:
@@ -599,9 +622,19 @@ async def _print_banner(client):
 
 
 async def amain_wrapper(client, *args, **kwargs):
-    """Keep the client connected while `amain` runs"""
+    """Keep the client connected while `amain` runs. An account that fails
+    doesn't take the others down with it: they keep running and flush their
+    databases on exit. Returns whether it ran without an error"""
     async with client:
-        await amain(client, *args, **kwargs)
+        try:
+            await amain(client, *args, **kwargs)
+        except Exception:
+            logging.exception(
+                f"Account {getattr(client, 'phone', None) or 'unknown'} stopped with an error"
+            )
+            return False
+
+    return True
 
 
 async def amain(client, allclients, panel, arguments):
@@ -658,6 +691,18 @@ async def amain(client, allclients, panel, arguments):
     db = frontend.Database(db)
     await db.init()
 
+    try:
+        await run_account(client, allclients, panel, arguments, db)
+    finally:
+        # Reached when the client is disconnected and when the start failed:
+        # either way the changes made so far are written
+        await db.close()
+
+
+async def run_account(client, allclients, panel, arguments, db):
+    """Start everything of one account and work until it disconnects"""
+    handlers = logging.getLogger().handlers
+
     logging.debug("got db")
     logging.info("Loading logging config...")
     for handler in handlers:
@@ -706,8 +751,3 @@ async def amain(client, allclients, panel, arguments):
         logging.exception("Badge error")  # only a decoration, go on without it
 
     await client.run_until_disconnected()
-
-    # Previous line will stop code execution, so this part is
-    # reached only when client is by some reason disconnected
-    # At this point we need to close database
-    await db.close()

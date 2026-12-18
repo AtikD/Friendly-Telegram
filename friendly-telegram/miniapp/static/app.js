@@ -629,24 +629,29 @@ function showView(name, animation = "fade") {
    most WAIT_FOR_DATA), so content doesn't jump or animate inside a moving
    view. Data that comes later only fades in, in `fadeTargets` (selectors
    or nodes, or a function returning them, called after the data is in). */
-async function navigate(token, view, animation, request, onData, { fadeTargets = [], after } = {}) {
+async function navigate(token, view, animation, request, onData, { fadeTargets = [], after, onFail } = {}) {
   let data = null;
   let failed = null;
   const settled = request.then(
     (d) => (data = d),
     (e) => (failed = e || new Error("Failed"))
   );
+  // `onFail` takes away what was shown while waiting (skeletons)
+  const fail = () => {
+    if (onFail) onFail();
+    handleError(failed);
+  };
   await Promise.race([settled, sleep(WAIT_FOR_DATA)]);
   if (token !== navToken) return;
 
   if (data) onData(data);
   showView(view, animation);
   if (data && after) after(false);
-  if (data || failed) return failed && handleError(failed);
+  if (data || failed) return failed && fail();
 
   await settled;
   if (token !== navToken) return;
-  if (failed) return handleError(failed);
+  if (failed) return fail();
   onData(data);
   const targets = typeof fadeTargets === "function" ? fadeTargets() : fadeTargets;
   targets.forEach((target) => fadeIn(typeof target === "string" ? $(target) : target));
@@ -1022,7 +1027,14 @@ function openModule(m, mode = "module", animation = "push") {
     },
     // The page and settings replace skeletons of another height: the titles,
     // commands and Unload under them fade in too, instead of jumping
-    { fadeTargets: () => fromNode(isMenu ? $("#md-page") : m.config ? $("#md-config") : null) }
+    {
+      fadeTargets: () => fromNode(isMenu ? $("#md-page") : m.config ? $("#md-config") : null),
+      // Nothing came: the error is in the toast, skeletons would shimmer forever
+      onFail: () => {
+        $("#md-page").replaceChildren();
+        $("#md-config").replaceChildren();
+      },
+    }
   );
 }
 

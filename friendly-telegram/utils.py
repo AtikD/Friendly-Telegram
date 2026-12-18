@@ -322,7 +322,8 @@ async def answer(message, response, **kwargs):
         send = getattr(send, "_grep_original", send)
         ret = [await send(txt, parse_mode=lambda t: (t, ent), **kwargs)]
     elif isinstance(response, Message):
-        if message.media is None and (
+        # Only an own message can be edited (a sudo user's command can't)
+        if edit and message.media is None and (
             response.media is None or isinstance(response.media, MessageMediaWebPage)
         ):
             ret = (

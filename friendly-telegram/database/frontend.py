@@ -70,13 +70,13 @@ class Database(dict):
         db = await self._backend.do_download()
 
         if db is not None:
+            # The backend has already moved a corrupted local file aside and
+            # gives `{}` for it. Only a legacy database migrated from the
+            # Telegram channel can still be unreadable here
             try:
                 self.update(**json.loads(db))
-            except Exception:
-                # Don't worry if its corrupted.
-                # Just set it to {} and
-                # let it be fixed on next upload
-                pass
+            except (ValueError, TypeError):
+                logging.warning("The migrated database is unreadable, starting with an empty one")
 
         self._loading = False
         self._waiter.set()

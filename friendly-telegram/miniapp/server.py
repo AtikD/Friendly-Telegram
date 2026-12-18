@@ -509,7 +509,8 @@ class MiniApp:
         not_found = _public_response(ui.Content(b"Not found", status=404))
         # The path comes decoded (`..%2F` is `../`): a module serving files by
         # it must never get a way out of its folder
-        if "\\" in path or "\x00" in path or any(
+        # (`:` is a drive letter on Windows: joining `C:/x` drops the folder)
+        if "\\" in path or "\x00" in path or ":" in path or any(
             part in ("", ".", "..") for part in path.split("/")
         ):
             return not_found
@@ -824,6 +825,11 @@ class MiniApp:
                          "float": "Enter a number"}[kind],
                     )
 
+                if kind == "float":
+                    # "2" would be saved as an int, and the option would stop
+                    # being a number field (`_kind`)
+                    value = repr(float(parsed))
+
         account.modules.set_config_value(module, key, value, account.db)
         return web.json_response({"ok": True, **self._option(module.config, key)})
 
@@ -886,7 +892,7 @@ class MiniApp:
                     {
                         "time": r.created,
                         "level": r.levelname,
-                        "text": handler.target.format(r),
+                        "text": handler.format_record(r),
                     }
                     for r in records
                 ]

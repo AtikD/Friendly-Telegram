@@ -75,7 +75,9 @@ class GeekInfoMod(loader.Module):
         "btn_source": "💻 Source code",
         "btn_refresh": "🔄 Refresh",
         "refreshed": "✅ Refreshed",
-        "update_required": "⚠️ Update required </b><code>.update</code><b>",
+        # No tags that close the template's <b>: a custom message may put
+        # {upd} anywhere, and unbalanced HTML is refused by the Bot API
+        "update_required": "⚠️ Update required <code>.update</code>",
         "up_to_date": "✅ Up-to-date",
         "p_title": "Card of .info",
         "p_send": "Send to Saved Messages",
@@ -115,7 +117,7 @@ class GeekInfoMod(loader.Module):
         "btn_source": "💻 Исходный код",
         "btn_refresh": "🔄 Обновить",
         "refreshed": "✅ Обновлено",
-        "update_required": "⚠️ Нужно обновление </b><code>.update</code><b>",
+        "update_required": "⚠️ Нужно обновление <code>.update</code>",
         "up_to_date": "✅ Последняя версия",
         "p_title": "Карточка .info",
         "p_send": "Отправить в «Избранное»",

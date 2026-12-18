@@ -67,7 +67,14 @@ class CloudBackend:
         is_base_saved = False
         try:
             with open(self._db_path, "r", encoding="utf-8") as f:
-                data = json.dumps(json.loads(f.read()))
+                parsed = json.loads(f.read())
+
+            if not isinstance(parsed, dict):
+                # `null` or `[]` is valid JSON, but not a database: the same
+                # as a corrupted file
+                raise ValueError("The database is not a JSON object")
+
+            data = json.dumps(parsed)
             is_base_saved = True
         except FileNotFoundError:
             data = "{}"

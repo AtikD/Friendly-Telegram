@@ -47,7 +47,9 @@ FIRST_RUN_ARGS=()
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--dir) INSTALL_DIR="$2"; shift 2 ;;
+		--dir)
+			[ $# -ge 2 ] || { printf -- '--dir needs a path\n' >&2; exit 1; }
+			INSTALL_DIR="$2"; shift 2 ;;
 		--no-service) CREATE_SERVICE="no"; shift ;;
 		*) FIRST_RUN_ARGS+=("$1"); shift ;;
 	esac
@@ -71,6 +73,11 @@ quiet() { "$@" >>"$LOG" 2>&1; }
 RUN_USER="${SUDO_USER:-$(id -un)}"
 RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
 INSTALL_DIR="${INSTALL_DIR:-$RUN_HOME/Friendly-Telegram}"
+# systemd takes only absolute paths (`--dir foo` is relative to here)
+INSTALL_DIR="$(realpath -m -- "$INSTALL_DIR")"
+case "$INSTALL_DIR" in
+	*[\"\\%\$]*) die "The install directory can't have \", \\, % or \$ in its path: systemd reads them in its own way." ;;
+esac
 
 if [ "$(id -u)" -eq 0 ]; then
 	SUDO=""
@@ -113,7 +120,10 @@ install_packages() {
 		# ffmpeg is in RPM Fusion on Fedora/RHEL, so it is optional
 		quiet $SUDO dnf install -y ffmpeg || warn "ffmpeg not installed: modules with '# scope: ffmpeg' won't load."
 	elif command -v pacman >/dev/null; then
-		quiet $SUDO pacman -Sy --noconfirm --needed git curl ca-certificates ffmpeg dialog
+		# Not -Sy: refreshing the package lists without upgrading the system
+		# is a partial upgrade, which breaks Arch. With old lists the
+		# download fails: run `pacman -Syu` and start the installer again
+		quiet $SUDO pacman -S --noconfirm --needed git curl ca-certificates ffmpeg dialog
 	else
 		die "Unsupported distro: apt, dnf or pacman is required."
 	fi
@@ -204,6 +214,13 @@ PYTHON="$INSTALL_DIR/.venv/bin/python"
 
 ##############################################################################
 
+# /run/systemd/system exists only when systemd is running: the systemctl
+# binary alone (WSL, containers) can't create a service
+if [ "$CREATE_SERVICE" = "yes" ] && command -v systemctl >/dev/null && [ ! -d /run/systemd/system ]; then
+	warn "systemd is not running here: the service is not created."
+	CREATE_SERVICE="no"
+fi
+
 if [ "$CREATE_SERVICE" = "yes" ] && command -v systemctl >/dev/null; then
 	info "Creating systemd service $SERVICE..."
 	# PATH contains uv (the updater installs new dependencies with it)
@@ -222,9 +239,9 @@ Wants=network-online.target
 Type=simple
 User=$RUN_USER
 WorkingDirectory=$INSTALL_DIR
-Environment=PATH=$UNIT_PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment="PATH=$UNIT_PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment=PYTHONUNBUFFERED=1
-ExecStart=$PYTHON -m friendly-telegram ${ROOT_FLAG[*]}
+ExecStart="$PYTHON" -m friendly-telegram ${ROOT_FLAG[*]}
 Restart=always
 RestartSec=10
 # 78 = login is needed (no terminal to ask for it): don't restart in a loop

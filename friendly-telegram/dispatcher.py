@@ -55,6 +55,25 @@ def _censor(message):
     return message
 
 
+def _split_grep(text):
+    """Split `<command> | grep <pattern> [-v <excluded>]` (or `| grep -v
+    <excluded>`) into (command, found, pattern, excluded). The last `| grep`
+    counts, so the command's own arguments may contain one"""
+    found = None
+    for found in re.finditer(r"\s*\|\s*grep\s+", text):
+        pass
+
+    if found is None:
+        return text, False, "", ""
+
+    pattern, excluded = text[found.end():], ""
+    exclusion = re.search(r"(?:^|\s)-v\s+", pattern)
+    if exclusion:
+        pattern, excluded = pattern[: exclusion.start()], pattern[exclusion.end():]
+
+    return text[: found.start()], True, pattern.strip(), excluded.strip()
+
+
 def _grepped(method, process):
     """`method` (`edit`/`reply`/`respond` of a message) that keeps only the
     lines chosen by `| grep`. `process` filters HTML. `utils.answer` filters
@@ -293,33 +312,20 @@ class CommandDispatcher:
                         "||grep", "|grep"
                     ).replace("|| grep", "| grep")
                 else:
-                    grep = False
-                    if "| grep" in message.text or "|grep" in message.text:
-                        grep = message.text[message.text.find("grep ") + 5 :]
-                        message.text = message.text[
-                            : (
-                                message.text.find(" | grep")
-                                if message.text.find(" | grep") > 0
-                                else message.text.find("|grep")
-                            )
-                        ]  # noqa
+                    grep, ungrep = _split_grep(message.raw_text)[1:]
+                    command_html, in_html = _split_grep(message.text)[:2]
 
-                    if grep:
-                        ungrep = False
+                    if (grep or ungrep) and in_html:
+                        # The setter parses the HTML back into the message
+                        message.text = command_html
+                    else:
+                        grep = ungrep = ""
 
-                        if "-v" in grep:
-                            ungrep = grep[
-                                grep.find("-v ")
-                                + 3 : (
-                                    grep.find("grep") if "grep" in grep else len(grep)
-                                )
-                            ]
-                            grep = grep[: grep.find("-v")] + (
-                                grep[grep.find("grep") + 4 :] if "grep" in grep else ""
-                            )
-
-                        grep = utils.escape_html(grep).strip() if grep else False
-                        ungrep = utils.escape_html(ungrep).strip() if ungrep else False
+                    if grep or ungrep:
+                        # Lines are matched as HTML with the tags removed,
+                        # which is escaped text
+                        grep = utils.escape_html(grep)
+                        ungrep = utils.escape_html(ungrep)
 
                         def process_text(text):
                             res = []
@@ -333,7 +339,15 @@ class CommandDispatcher:
                                         or ungrep not in re.sub("<.*?>", "", line)
                                     )
                                 ):
-                                    res.append(line.replace(grep, f"<u>{grep}</u>"))
+                                    # Underline the matches, but never inside
+                                    # a tag (`| grep b` and `<b>`)
+                                    res.append(
+                                        re.sub(
+                                            "(<[^>]*>)|" + re.escape(grep),
+                                            lambda m: m.group(1) or f"<u>{m.group(0)}</u>",
+                                            line,
+                                        )
+                                    )
 
                                 if (
                                     not grep
@@ -409,12 +423,13 @@ class CommandDispatcher:
 
         for func in self._modules.watchers:
             modname = str(func.__self__.__class__.strings["name"])
-            if (
-                modname in bl
-                and is_message
+            if modname in bl and (
+                # Switched off everywhere: also for `ChatAction` events,
+                # which have no message to check the other rules against
+                "*" in bl[modname]
+                or is_message
                 and (
-                    "*" in bl[modname]
-                    or chat_id in bl[modname]
+                    chat_id in bl[modname]
                     or "only_chats" in bl[modname]
                     and message.is_private
                     or "only_pm" in bl[modname]

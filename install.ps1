@@ -117,6 +117,25 @@ if (-not (Has cloudflared) -and -not (Test-Path $Cloudflared)) {
 
 ##############################################################################
 
+# Later steps change the current directory: a relative -Dir must not move
+$Dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir)
+$Python = Join-Path $Dir ".venv\Scripts\python.exe"
+
+# A running userbot keeps the old code and holds the files of its loaded
+# extensions open, so `uv sync` can't replace them: stop it for the update.
+# It is started again at the end
+$HasTask = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+$WasRunning = $HasTask -and (Get-ScheduledTask -TaskName $TaskName).State -eq "Running"
+if ($HasTask) {
+	Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+	# The userbot notices that its launcher is gone and saves its database
+	foreach ($second in 1..30) {
+		$alive = Get-Process -Name python -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Python }
+		if (-not $alive) { break }
+		Start-Sleep -Seconds 1
+	}
+}
+
 if (Test-Path (Join-Path $Dir ".git")) {
 	Info "Updating existing installation in $Dir..."
 	git -C $Dir pull --ff-only
@@ -139,18 +158,13 @@ if ($LASTEXITCODE -ne 0) {
 	if ($LASTEXITCODE -ne 0) { Die "Dependencies installation failed." }
 }
 
-$Python = Join-Path $Dir ".venv\Scripts\python.exe"
 $RunScript = Join-Path $Dir "run.ps1"
 
 ##############################################################################
 
-$HasTask = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
-
 if (Get-ChildItem -Path $Dir -Filter "friendly-telegram*.session" -ErrorAction SilentlyContinue) {
 	Info "Session already exists, skipping login."
 } else {
-	if ($HasTask) { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
-
 	Info "First run: log in to Telegram in the new window."
 	Info "When the userbot has started (you see its banner), close that window to continue."
 	$env:PYTHONUTF8 = "1"
@@ -192,6 +206,10 @@ if ($HasTask -and -not $NoTask) {
 	Write-Host "    logs:    Get-Content -Wait $Dir\userbot.log"
 	Write-Host "    stop:    Stop-ScheduledTask $TaskName"
 	Write-Host "    start:   Start-ScheduledTask $TaskName"
+} elseif ($NoTask -and $WasRunning) {
+	# -NoTask leaves an existing task as it is: it was stopped for the update
+	Start-ScheduledTask -TaskName $TaskName
+	Info "Done! Scheduled task '$TaskName' is started again."
 } else {
 	Info "Done! Start the userbot with:"
 	Write-Host "    powershell -ExecutionPolicy Bypass -File `"$RunScript`""

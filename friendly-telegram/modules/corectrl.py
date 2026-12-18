@@ -383,7 +383,8 @@ class CoreMod(loader.Module):
 
         if args:
             try:
-                chatid = int(args[0])
+                # Stored like `utils.get_chat_id`: without -100 of channels
+                chatid = telethon.utils.resolve_id(int(args[0]))[0]
             except ValueError:
                 module = args[0]
 

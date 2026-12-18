@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import logging
 import os
@@ -159,10 +160,22 @@ class MemoryHandler(logging.Handler):
     def dumps(self, lvl=0):
         """Return all entries of minimum level as list of strings"""
         return [
-            self.target.format(record)
+            self.format_record(record)
             for record in self.dump()
             if record.levelno >= lvl
         ]
+
+    def format_record(self, record):
+        """Text of a kept entry. A record whose message doesn't fit its
+        arguments (`logging.info("50% done", x)`) is shown unformatted
+        instead of breaking the whole log"""
+        try:
+            return self.target.format(record)
+        except Exception:
+            broken = logging.makeLogRecord(record.__dict__)
+            broken.msg = f"{record.msg!r} % {record.args!r}"
+            broken.args = None
+            return self.target.format(broken)
 
     def emit(self, record):
         self.acquire()

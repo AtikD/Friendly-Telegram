@@ -76,8 +76,11 @@ while ($true) {
 	if ($Background) {
 		# cmd appends the output as is (UTF-8), PowerShell 5.1 redirection
 		# would re-encode it and wrap every stderr line in an error record
+		# No input (< NUL): the hidden window of the task is still a console,
+		# and the userbot would wait there for a phone number forever
+		# instead of exiting with 78
 		$quoted = ($UserbotArgs | ForEach-Object { '"' + $_ + '"' }) -join " "
-		cmd /c "`"$Python`" -m friendly-telegram $quoted >> `"$Log`" 2>&1"
+		cmd /c "`"$Python`" -m friendly-telegram $quoted >> `"$Log`" 2>&1 < NUL"
 	} else {
 		& $Python -m friendly-telegram @UserbotArgs
 	}

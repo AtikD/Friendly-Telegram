@@ -384,7 +384,7 @@ class Modules:
                 # `.loadmod <path>`, so it isn't saved again either
                 self.register_module(spec, module_name, mod if mod in cached else "<file>")
             except BaseException as e:
-                logging.exception(f"Failed to load module %s due to {e}:", mod)
+                logging.exception("Failed to load module %s due to %s:", mod, e)
 
     def register_module(self, spec, module_name, origin="<file>"):
         """Register single module from importlib spec"""
@@ -652,7 +652,15 @@ class Modules:
 
         # Register only if it is not disabled
         if self.use_inline:
-            await inline_manager._register_manager()
+            try:
+                await inline_manager._register_manager()
+            except Exception:
+                # Bot API or BotFather is down, or answered something
+                # unexpected: the userbot works without the inline bot
+                logging.exception("Inline bot is not started")
+                inline_manager.init_complete = False
+                if inline_manager.bot is not None:
+                    await inline_manager.bot.session.close()
 
         # We save it to `Modules` attribute, so not to re-init
         # it everytime module is loaded. Then we can just
@@ -696,9 +704,10 @@ class Modules:
             return False  # don't register its commands and watchers
         except Exception as e:
             logging.exception(
-                f"Failed to send mod init complete"
-                f"signal for %r due to {e}, attempting unload",
+                "Failed to send mod init complete "
+                "signal for %r due to %s, attempting unload",
                 mod,
+                e,
             )
             self.remove_instance(mod)
             raise
