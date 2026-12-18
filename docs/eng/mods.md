@@ -278,7 +278,7 @@ await utils.answer(message, f"{utils.emoji(5372954454653933911, '😀')} <b>Hell
 - Tags work in `utils.answer` and in the usual client methods (`message.edit`, `message.reply`, `client.send_message`), because the userbot itself parses the client's HTML.
 - The tag must contain exactly one plain emoji. If the account has no Telegram Premium, Telegram shows it instead of the premium emoji.
 - Inline form texts are sent by the bot, and Telegram may show the plain emoji there. Tags don't work in button labels and in popup answers (`call.answer`).
-- To find an id: reply to a message with the emoji you need with `.e [e.document_id for e in reply.entities or [] if hasattr(e, "document_id")]`.
+- To find an id: reply to a message with the emoji you need with `.eval [e.document_id for e in reply.entities or [] if hasattr(e, "document_id")]`.
 
 In replies of built-in module commands, plain emoji are replaced with premium ones automatically if the account has Premium. Characters that are text by default (`©`, `↩`, `▪`, `➡`, `❤`) are replaced only if followed by U+FE0F (`❤️`). Replies of third-party modules are not changed: set premium emoji there explicitly.
 

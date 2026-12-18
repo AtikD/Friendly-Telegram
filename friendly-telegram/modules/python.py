@@ -33,7 +33,7 @@ class FakeDb:
     reach the database anyway (`self._db`, `self.allmodules`, `main`)"""
 
     def __getattr__(self, *args, **kwargs):
-        raise FakeDbException("Turn on access to db first (.e asks for it)")
+        raise FakeDbException("Turn on access to db first (.eval asks for it)")
 
 
 @loader.tds
@@ -57,7 +57,7 @@ class PythonMod(loader.Module):
         "p_title": "Run Python",
         "p_code": "Code",
         "p_run": "Run",
-        "p_note": "Like .e: c / client is the client, self is this module. message and reply are None here",
+        "p_note": "Like {prefix}eval: c / client is the client, self is this module. message and reply are None here",
         "p_result": "Result",
         "p_error": "Error",
         "p_done": "Done",
@@ -72,8 +72,7 @@ class PythonMod(loader.Module):
 
     strings_ru = {
         "_cls_doc": "Выполнение кода на Python",
-        "_cmd_doc_e": "<код> - Выполнить код на Python",
-        "_cmd_doc_eval": "<код> - То же, что .e",
+        "_cmd_doc_eval": "<код> - Выполнить код на Python",
         "btn_allow": "✅ Разрешить",
         "btn_cancel": "🚫 Отмена",
         "cancelled": "Отменено",
@@ -81,7 +80,7 @@ class PythonMod(loader.Module):
         "p_title": "Выполнить Python",
         "p_code": "Код",
         "p_run": "Выполнить",
-        "p_note": "Как .e: c / client — клиент, self — этот модуль. message и reply здесь равны None",
+        "p_note": "Как {prefix}eval: c / client — клиент, self — этот модуль. message и reply здесь равны None",
         "p_result": "Результат",
         "p_error": "Ошибка",
         "p_done": "Готово",
@@ -117,7 +116,7 @@ class PythonMod(loader.Module):
                 ui.text(s("p_result") if output[0] else s("p_error"), hint=True) if output else None,
                 ui.text(output[1], mono=True) if output else None,
                 title=s("p_title"),
-                note=s("p_note"),
+                note=s("p_note").replace("{prefix}", utils.get_prefix(self._db)),
             ),
             ui.section(
                 ui.toggle("db_eval", s("p_db"), self._db.get(main.__name__, "enable_db_eval", False),
@@ -135,7 +134,7 @@ class PythonMod(loader.Module):
         return PythonMod._tl_cache
 
     def _eval_globals(self, message=None, reply=None) -> dict:
-        """Names for code of .e and of the page (there message and reply are None)"""
+        """Names for code of .eval and of the page (there message and reply are None)"""
         return {
             **self._tl_names(),
             "message": message,
@@ -196,11 +195,6 @@ class PythonMod(loader.Module):
             False,
         )
 
-    @loader.owner
-    async def evalcmd(self, message: Message) -> None:
-        """Alias for .e command"""
-        await self.ecmd(message)
-
     async def inline__close(self, call: CallbackQuery) -> None:
         await call.answer(self.strings("cancelled"))
         await call.delete()
@@ -211,8 +205,8 @@ class PythonMod(loader.Module):
         await call.delete()
 
     @loader.owner
-    async def ecmd(self, message: Message) -> None:
-        """Evaluates python code"""
+    async def evalcmd(self, message: Message) -> None:
+        """<code> - Evaluates python code"""
         ret = self.strings("eval", message)
         try:
             it = await meval(

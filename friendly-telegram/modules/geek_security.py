@@ -591,7 +591,7 @@ class GeekSecurityMod(loader.Module):
     async def _group_command(self, message: Message, group: str) -> None:
         """`add <user>`, `rm <user>` or the list. Lists are for owner and
         sudo, changes only for owners: otherwise `sudo` could add itself to
-        `owner` and get owner-only commands like `.e` (code execution)"""
+        `owner` and get owner-only commands like `.eval` (code execution)"""
         action, _, args = utils.get_args_raw(message).strip().partition(" ")
         action = action.lower()
         if action in ("", "list"):
