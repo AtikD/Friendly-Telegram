@@ -449,18 +449,31 @@ class Modules:
 
         return ret
 
+    def owner_of(self, func):
+        """The module instance a command or a watcher belongs to, or None.
+        A `@staticmethod` one is a plain function without `__self__`"""
+        owner = getattr(func, "__self__", None)
+        if owner is not None:
+            return owner
+
+        for module in self.modules:
+            if (
+                func in getattr(module, "commands", {}).values()
+                or func is getattr(module, "watcher", None)
+                or func is getattr(module, "deleted_watcher", None)
+            ):
+                return module
+
+        return None
+
     def register_commands(self, instance):
         """Register commands from instance"""
         for command, func in instance.commands.items():
             # Commands are case-insensitive: the key is always in lower case
             key = command.lower()
             if key in self.commands:
-                if (
-                    hasattr(func, "__self__")
-                    and hasattr(self.commands[key], "__self__")
-                    and func.__self__.__class__.__name__
-                    != self.commands[key].__self__.__class__.__name__
-                ):
+                old = self.owner_of(self.commands[key])
+                if old is not None and old.__class__.__name__ != instance.__class__.__name__:
                     logging.debug("Duplicate command %s", command)
 
                 logging.debug("Replacing command for %r", self.commands[key])
@@ -474,11 +487,10 @@ class Modules:
         """Register watcher from instance"""
         try:
             if instance.watcher:
-                for watcher in self.watchers:
+                for watcher in self.watchers.copy():
                     if (
-                        hasattr(watcher, "__self__")
-                        and watcher.__self__.__class__.__name__
-                        == instance.watcher.__self__.__class__.__name__
+                        self.owner_of(watcher).__class__.__name__
+                        == instance.__class__.__name__
                     ):
                         logging.debug("Removing watcher for update %r", watcher)
                         self.watchers.remove(watcher)
@@ -490,7 +502,7 @@ class Modules:
         if callable(deleted_watcher):
             for watcher in self.deleted_watchers.copy():
                 if (
-                    watcher.__self__.__class__.__name__
+                    self.owner_of(watcher).__class__.__name__
                     == instance.__class__.__name__
                 ):
                     logging.debug("Removing deleted watcher for update %r", watcher)

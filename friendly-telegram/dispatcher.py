@@ -276,16 +276,17 @@ class CommandDispatcher:
 
             message.message = txt + message.message[len(command) :]
 
-            if (
-                str(utils.get_chat_id(message)) + "." + func.__self__.__module__
-                in blacklist_chats
-            ):
+            # Not `func.__self__`: a `@staticmethod` command has none
+            owner = self._modules.owner_of(func)
+            module_name = func.__module__ if owner is None else owner.__module__
+
+            if f"{utils.get_chat_id(message)}.{module_name}" in blacklist_chats:
                 logging.debug("Command is blacklisted in chat")
                 return
 
             if (
                 whitelist_modules
-                and f"{utils.get_chat_id(message)}.{func.__self__.__module__}"
+                and f"{utils.get_chat_id(message)}.{module_name}"
                 not in whitelist_modules
             ):  # noqa
                 logging.debug("Command is not whitelisted in chat")
@@ -376,7 +377,7 @@ class CommandDispatcher:
 
             try:
                 # `<file>`: shipped with the userbot, see `Modules.register_module`
-                with core_replies(getattr(func.__self__, "__origin__", None) == "<file>"):
+                with core_replies(getattr(owner, "__origin__", None) == "<file>"):
                     await func(message)
             except Exception:
                 logging.exception("Command failed")
@@ -413,7 +414,11 @@ class CommandDispatcher:
         watchers = []
 
         for func in self._modules.watchers:
-            modname = str(func.__self__.__class__.strings["name"])
+            owner = self._modules.owner_of(func)
+            if owner is None:  # unloaded meanwhile
+                continue
+
+            modname = str(owner.__class__.strings["name"])
             if modname in bl and (
                 # Switched off everywhere: also for `ChatAction` events,
                 # which have no message to check the other rules against
@@ -434,13 +439,13 @@ class CommandDispatcher:
                 logging.debug(f"Ignored watcher of module {modname}")
                 continue
 
-            if f"{chat_id}.{func.__self__.__module__}" in blacklist_chats:
+            if f"{chat_id}.{owner.__module__}" in blacklist_chats:
                 logging.debug("Command is blacklisted in chat")
                 continue
 
             if (
                 whitelist_modules
-                and f"{chat_id}.{func.__self__.__module__}" not in whitelist_modules
+                and f"{chat_id}.{owner.__module__}" not in whitelist_modules
             ):
                 logging.debug("Command is not whitelisted in chat")
                 continue
@@ -487,7 +492,11 @@ class CommandDispatcher:
         bl = self._db.get(main.__name__, "disabled_watchers", {})
 
         for func in self._modules.deleted_watchers:
-            modname = str(func.__self__.__class__.strings["name"])
+            owner = self._modules.owner_of(func)
+            if owner is None:  # unloaded meanwhile
+                continue
+
+            modname = str(owner.__class__.strings["name"])
             if modname in bl and (
                 "*" in bl[modname] or chat_id is not None and chat_id in bl[modname]
             ):

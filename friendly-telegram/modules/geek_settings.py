@@ -147,10 +147,11 @@ class GeekSettingsMod(loader.Module):
     }
 
     def get_watchers(self) -> tuple:
+        owners = [self.allmodules.owner_of(_) for _ in self.allmodules.watchers]
         return [
-            str(_.__self__.__class__.strings["name"])
-            for _ in self.allmodules.watchers
-            if _.__self__.__class__.strings is not None
+            str(_.__class__.strings["name"])
+            for _ in owners
+            if _ is not None and _.__class__.strings is not None
         ], self._db.get(main.__name__, "disabled_watchers", {})
 
     async def client_ready(self, client, db) -> None:
