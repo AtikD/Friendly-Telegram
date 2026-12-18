@@ -244,14 +244,14 @@ class LoaderMod(loader.Module):
             "🚫 <b>This module requires GeekTG inline feature and initialization of InlineManager failed</b>\n"
             "<i>Please, remove one of your old bots from @BotFather and restart userbot to load this module</i>"
         ),
-        "version_incompatible": "🚫 <b>This module requires GeekTG {}+\nPlease, update with </b><code>.update</code>",
+        "version_incompatible": "🚫 <b>This module requires GeekTG {}+\nPlease, update with </b><code>{prefix}update</code>",
         "ffmpeg_required": "🚫 <b>This module requires FFMPEG, which is not installed</b>",
         "developer": "\n🧑‍💻 <b>Developer: </b><code>{}</code>",
         "p_restart": "Saved, restart the userbot on the Status tab",
         "p_installed": "Installed modules",
         "p_clear": "Delete all installed modules",
         "p_clear_confirm": "Delete all installed modules? Restart the userbot after it",
-        "p_clear_note": "Like .clearmodules. Modules are installed and unloaded on the Modules tab",
+        "p_clear_note": "Like {prefix}clearmodules. Modules are installed and unloaded on the Modules tab",
     }
 
     strings_ru = {
@@ -288,14 +288,14 @@ class LoaderMod(loader.Module):
             "🚫 <b>Модулю нужен инлайн-бот GeekTG, а запустить его не удалось</b>\n"
             "<i>Удалите одного из старых ботов в @BotFather и перезапустите юзербот</i>"
         ),
-        "version_incompatible": "🚫 <b>Модулю нужен GeekTG {}+\nОбновитесь командой </b><code>.update</code>",
+        "version_incompatible": "🚫 <b>Модулю нужен GeekTG {}+\nОбновитесь командой </b><code>{prefix}update</code>",
         "ffmpeg_required": "🚫 <b>Модулю нужен FFMPEG, а он не установлен</b>",
         "developer": "\n🧑‍💻 <b>Разработчик: </b><code>{}</code>",
         "p_restart": "Сохранено, перезапустите юзербот на вкладке «Статус»",
         "p_installed": "Установлено модулей",
         "p_clear": "Удалить все установленные модули",
         "p_clear_confirm": "Удалить все установленные модули? Затем перезапустите юзербот",
-        "p_clear_note": "Как .clearmodules. Устанавливать и выгружать модули можно на вкладке «Модули»",
+        "p_clear_note": "Как {prefix}clearmodules. Устанавливать и выгружать модули можно на вкладке «Модули»",
     }
 
     # ---------------------------------------------------------- mini app page
@@ -304,7 +304,12 @@ class LoaderMod(loader.Module):
 
     def miniapp_page(self) -> list:
         """Removing all modules"""
-        s = self.strings
+        prefix = utils.get_prefix(self._db)
+
+        def s(key):
+            # Notes name commands: with the prefix that is set
+            return self.strings(key).replace("{prefix}", prefix)
+
         installed = self._db.get(__name__, "loaded_modules", [])
 
         return [
@@ -554,7 +559,10 @@ class LoaderMod(loader.Module):
             elif main.__version__ < tuple(map(int, (ver := ver.group(1)).split("."))):
                 if isinstance(message, Message):
                     await utils.answer(
-                        message, self.strings("version_incompatible").format(ver)
+                        message,
+                        self.strings("version_incompatible", message).format(
+                            ver, prefix=utils.escape_html(utils.get_prefix(self._db))
+                        ),
                     )
                 return
 

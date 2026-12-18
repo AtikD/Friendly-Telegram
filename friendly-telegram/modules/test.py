@@ -48,7 +48,7 @@ class TestMod(loader.Module):
             "⚠️ <b>Log level </b><code>{0}</code><b> "
             "may reveal your confidential info, be careful</b>\n"
             "<b>Type </b>"
-            "<code>.logs {0} force_insecure</code>"
+            "<code>{prefix}logs {0} force_insecure</code>"
             "<b> to ignore this warning</b>"
         ),
         "choose_loglevel": "💁‍♂️ <b>Choose log level</b>",
@@ -79,7 +79,7 @@ class TestMod(loader.Module):
             "⚠️ <b>На уровне </b><code>{0}</code><b> "
             "в логах могут быть личные данные, будьте осторожны</b>\n"
             "<b>Чтобы всё равно получить их, отправьте </b>"
-            "<code>.logs {0} force_insecure</code>"
+            "<code>{prefix}logs {0} force_insecure</code>"
         ),
         "choose_loglevel": "💁‍♂️ <b>Выберите уровень логов</b>",
         "p_title": "Самопроверка",
@@ -123,6 +123,11 @@ class TestMod(loader.Module):
     @staticmethod
     async def cancel(call: aiogram.types.CallbackQuery) -> None:
         await call.delete()
+
+    def _confidential_text(self, level: str, message) -> str:
+        """The warning with the `force_insecure` command in the prefix that is set"""
+        prefix = utils.escape_html(utils.get_prefix(self._db))
+        return self.strings("confidential_text", message).format(level, prefix=prefix)
 
     async def logscmd(
         self,
@@ -224,13 +229,9 @@ class TestMod(loader.Module):
                 elif not await self.inline.form(**cfg, message=message):
                     # `form` reports a failure (inline is forbidden in the
                     # chat) by its result, not by an exception
-                    await utils.answer(
-                        message, self.strings("confidential_text").format(named_lvl)
-                    )
+                    await utils.answer(message, self._confidential_text(named_lvl, message))
             else:
-                await utils.answer(
-                    message, self.strings("confidential_text").format(named_lvl)
-                )
+                await utils.answer(message, self._confidential_text(named_lvl, message))
 
             return
 
@@ -277,3 +278,4 @@ class TestMod(loader.Module):
 
     async def client_ready(self, client, db) -> None:
         self._client = client
+        self._db = db

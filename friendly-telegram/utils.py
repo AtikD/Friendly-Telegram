@@ -50,6 +50,13 @@ import git
 REPO_URL = "https://github.com/AtikD/Friendly-Telegram"
 
 
+def get_prefix(db) -> str:
+    """The command prefix (`.setprefix`), "." by default. For texts that
+    name a command: `.format(prefix=...)` of a `{prefix}update`"""
+    prefix = db.get("friendly-telegram.main", "command_prefix", False) or "."
+    return prefix[0] if isinstance(prefix, list) else prefix
+
+
 def read_config() -> dict:
     """`config.json` of the repo root as a dict. A missing or broken file is
     `{}`: it holds only process-level settings, and a broken one mustn't

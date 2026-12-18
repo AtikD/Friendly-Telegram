@@ -48,7 +48,7 @@ class NoCollisionsMod(loader.Module):
             "this one. The stopped ones don't start again by themselves"
         ),
         "p_started": "Started, see Saved Messages",
-        "p_note": "Like .cleanbots",
+        "p_note": "Like {prefix}cleanbots",
     }
 
     strings_ru = {
@@ -66,7 +66,7 @@ class NoCollisionsMod(loader.Module):
             "обычно этот. Остановленные сами не запустятся"
         ),
         "p_started": "Запущено, смотрите «Избранное»",
-        "p_note": "Как .cleanbots",
+        "p_note": "Как {prefix}cleanbots",
     }
 
     # ---------------------------------------------------------- mini app page
@@ -80,14 +80,13 @@ class NoCollisionsMod(loader.Module):
                 ui.text(s("p_text")),
                 ui.button("clean", s("p_run"), self._p_clean, style="danger", confirm=s("p_confirm")),
                 title=s("p_title"),
-                note=s("p_note"),
+                note=s("p_note").format(prefix=utils.get_prefix(self._db)),
             )
         ]
 
     async def _p_clean(self) -> str:
         # A real command message: other userbots on the account see it too
-        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
-        message = await self._client.send_message("me", f"{prefix}cleanbots")
+        message = await self._client.send_message("me", f"{utils.get_prefix(self._db)}cleanbots")
         # It waits 5 s and may disconnect this client: not inside the request
         asyncio.ensure_future(self.cleanbotscmd(message))
         return self.strings("p_started")

@@ -70,12 +70,12 @@ class CoreMod(loader.Module):
         {
             "p_general": "General",
             "p_prefix": "Command prefix",
-            "p_prefix_doc": "One character, like .setprefix",
+            "p_prefix_doc": "One character, like {prefix}setprefix",
             "p_prefix_bad": "Prefix must be exactly one character",
             "p_prefix_set": "Prefix is now {}",
             "p_version": "Version",
             "p_aliases": "Aliases",
-            "p_aliases_note": "An alias is another name for a command, like .addalias",
+            "p_aliases_note": "An alias is another name for a command, like {prefix}addalias",
             "p_alias_new": "New alias",
             "p_alias_ph": "alias command, e.g. h help",
             "p_alias_bad": "Enter two words: the alias and the command",
@@ -83,17 +83,17 @@ class CoreMod(loader.Module):
             "p_alias_added": "Alias {} added",
             "p_alias_inactive": "Inactive: no such command now",
             "p_chats": "Chats where the userbot is off",
-            "p_chats_note": "Commands and watchers don't work there, like .blacklist",
+            "p_chats_note": "Commands and watchers don't work there, like {prefix}blacklist",
             "p_chat_new": "Chat id",
             "p_chat_ph": "-1001234567890",
             "p_chat_bad": "Enter a numeric chat id",
             "p_users": "Users who can't run commands",
-            "p_users_note": "Like .blacklistuser",
+            "p_users_note": "Like {prefix}blacklistuser",
             "p_user_new": "User",
             "p_user_ph": "id or @username",
             "p_user_self": "You can't block yourself",
             "p_translations": "Translation packs",
-            "p_translations_note": "Channels with translations, like .addtrnsl. New packs are loaded after a restart",
+            "p_translations_note": "Channels with translations, like {prefix}addtrnsl. New packs are loaded after a restart",
             "p_packs": "Packs",
             "p_pack_new": "Channel",
             "p_pack_bad": "This is not a channel with a translation pack",
@@ -105,7 +105,7 @@ class CoreMod(loader.Module):
                 "Clear the whole database? All settings, module lists, aliases and "
                 "security groups will be lost. This can't be undone"
             ),
-            "p_cleardb_note": "Factory reset, like .cleardb. Restart the userbot after it",
+            "p_cleardb_note": "Factory reset, like {prefix}cleardb. Restart the userbot after it",
             "p_cleared": "Database cleared, restart the userbot",
             "p_add": "Add",
             "p_block": "Block",
@@ -168,12 +168,12 @@ class CoreMod(loader.Module):
         "lang_set": "<b>✅ Язык изменён</b>",
         "p_general": "Основное",
         "p_prefix": "Префикс команд",
-        "p_prefix_doc": "Один символ, как в .setprefix",
+        "p_prefix_doc": "Один символ, как в {prefix}setprefix",
         "p_prefix_bad": "Префикс должен быть ровно одним символом",
         "p_prefix_set": "Префикс теперь {}",
         "p_version": "Версия",
         "p_aliases": "Алиасы",
-        "p_aliases_note": "Алиас — другое имя команды, как в .addalias",
+        "p_aliases_note": "Алиас — другое имя команды, как в {prefix}addalias",
         "p_alias_new": "Новый алиас",
         "p_alias_ph": "алиас команда: h help",
         "p_alias_bad": "Введите два слова: алиас и команду",
@@ -181,16 +181,16 @@ class CoreMod(loader.Module):
         "p_alias_added": "Алиас {} добавлен",
         "p_alias_inactive": "Не работает: такой команды сейчас нет",
         "p_chats": "Чаты, где юзербот выключен",
-        "p_chats_note": "Там не работают команды и вотчеры, как в .blacklist",
+        "p_chats_note": "Там не работают команды и вотчеры, как в {prefix}blacklist",
         "p_chat_new": "ID чата",
         "p_chat_bad": "Введите числовой ID чата",
         "p_users": "Пользователи без доступа к командам",
-        "p_users_note": "Как в .blacklistuser",
+        "p_users_note": "Как в {prefix}blacklistuser",
         "p_user_new": "Пользователь",
         "p_user_ph": "ID или @username",
         "p_user_self": "Нельзя заблокировать себя",
         "p_translations": "Языковые пакеты",
-        "p_translations_note": "Каналы с переводами, как в .addtrnsl. Новые пакеты загрузятся после перезапуска",
+        "p_translations_note": "Каналы с переводами, как в {prefix}addtrnsl. Новые пакеты загрузятся после перезапуска",
         "p_packs": "Пакетов",
         "p_pack_new": "Канал",
         "p_pack_bad": "Это не канал с языковым пакетом",
@@ -202,7 +202,7 @@ class CoreMod(loader.Module):
             "Очистить всю базу? Пропадут все настройки, списки модулей, алиасы "
             "и группы доступа. Отменить нельзя"
         ),
-        "p_cleardb_note": "Сброс к заводским настройкам, как .cleardb. После него перезапустите юзербот",
+        "p_cleardb_note": "Сброс к заводским настройкам, как {prefix}cleardb. После него перезапустите юзербот",
         "p_cleared": "База очищена, перезапустите юзербот",
         "p_add": "Добавить",
         "p_block": "Заблокировать",
@@ -219,8 +219,12 @@ class CoreMod(loader.Module):
 
     async def miniapp_page(self) -> list:
         """Prefix, aliases, blacklists, translation packs and database reset"""
-        s = self.strings
-        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
+        prefix = utils.get_prefix(self._db)
+
+        def s(key):
+            # Notes name commands: with the prefix that is set
+            return self.strings(key).replace("{prefix}", prefix)
+
         chats = sorted(set(self._db.get(main.__name__, "blacklist_chats", [])), key=str)
         users = sorted(set(self._db.get(main.__name__, "blacklist_users", [])), key=str)
         packs = self._db.get(main.__name__, "langpacks", [])

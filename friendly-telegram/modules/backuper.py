@@ -34,7 +34,7 @@ class BackuperMod(loader.Module):
         "p_mods": "List of installed modules",
         "p_sent": "Sent to Saved Messages",
         "p_db_confirm": "Send the database to Saved Messages? It holds the bot token and your settings, don't share it",
-        "p_note": "To restore, reply to a backup file with .restoredb or .restoremods",
+        "p_note": "To restore, reply to a backup file with {prefix}restoredb or {prefix}restoremods",
     }
 
     strings_ru = {
@@ -54,7 +54,7 @@ class BackuperMod(loader.Module):
         "p_mods": "Список установленных модулей",
         "p_sent": "Отправлено в «Избранное»",
         "p_db_confirm": "Отправить базу в «Избранное»? В ней токен бота и ваши настройки, никому её не пересылайте",
-        "p_note": "Чтобы восстановить, ответьте на файл копии командой .restoredb или .restoremods",
+        "p_note": "Чтобы восстановить, ответьте на файл копии командой {prefix}restoredb или {prefix}restoremods",
     }
 
     # ---------------------------------------------------------- mini app page
@@ -68,7 +68,7 @@ class BackuperMod(loader.Module):
                 ui.button("db", s("p_db"), self._p_backup_db, confirm=s("p_db_confirm")),
                 ui.button("mods", s("p_mods"), self._p_backup_mods),
                 title=s("p_title"),
-                note=s("p_note"),
+                note=s("p_note").format(prefix=utils.get_prefix(self._db)),
             )
         ]
 

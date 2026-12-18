@@ -63,13 +63,13 @@ class GeekSettingsMod(loader.Module):
         "p_grep_doc": "Filter command output with | grep",
         "p_inlinelogs_doc": "Send logs with inline buttons",
         "p_watchers": "Watchers",
-        "p_watchers_note": "Watchers read incoming messages. Turning one on clears its chat and direction limits set with .watcher",
+        "p_watchers_note": "Watchers read incoming messages. Turning one on clears its chat and direction limits set with {prefix}watcher",
         "p_only": "Only: {}",
         "p_nonick_warn": "NoNick is on with the default prefix: you may get muted in chats, change the prefix",
         "p_nonick_cmds": "Commands without @username",
-        "p_nonick_cmds_note": "Exceptions while NoNick is off: in groups these commands of other users work without @username, like .nonickcmd",
+        "p_nonick_cmds_note": "Exceptions while NoNick is off: in groups these commands of other users work without @username, like {prefix}nonickcmd",
         "p_nonick_users": "Users without @username",
-        "p_nonick_users_note": "Exceptions while NoNick is off: in groups commands of these users work without @username, like .nonickuser",
+        "p_nonick_users_note": "Exceptions while NoNick is off: in groups commands of these users work without @username, like {prefix}nonickuser",
         "p_command": "Command",
         "p_user": "User",
         "p_user_ph": "id or @username",
@@ -128,13 +128,13 @@ class GeekSettingsMod(loader.Module):
         "p_grep_doc": "Фильтр вывода команд через | grep",
         "p_inlinelogs_doc": "Отправлять логи с инлайн-кнопками",
         "p_watchers": "Вотчеры",
-        "p_watchers_note": "Вотчеры читают входящие сообщения. Включение снимает ограничения по чатам и направлению, заданные через .watcher",
+        "p_watchers_note": "Вотчеры читают входящие сообщения. Включение снимает ограничения по чатам и направлению, заданные через {prefix}watcher",
         "p_only": "Только: {}",
         "p_nonick_warn": "NoNick включён со стандартным префиксом: в чатах могут замутить, смените префикс",
         "p_nonick_cmds": "Команды без @username",
-        "p_nonick_cmds_note": "Исключения при выключенном NoNick: в группах эти команды других пользователей работают без @username, как в .nonickcmd",
+        "p_nonick_cmds_note": "Исключения при выключенном NoNick: в группах эти команды других пользователей работают без @username, как в {prefix}nonickcmd",
         "p_nonick_users": "Пользователи без @username",
-        "p_nonick_users_note": "Исключения при выключенном NoNick: в группах команды этих пользователей работают без @username, как в .nonickuser",
+        "p_nonick_users_note": "Исключения при выключенном NoNick: в группах команды этих пользователей работают без @username, как в {prefix}nonickuser",
         "p_command": "Команда",
         "p_user": "Пользователь",
         "p_user_ph": "ID или @username",
@@ -328,7 +328,7 @@ class GeekSettingsMod(loader.Module):
 
         await call.answer(self.strings("updating"), show_alert=True)
         await call.delete()
-        m = await self._client.send_message("me", ".update")
+        m = await self._client.send_message("me", f"{utils.get_prefix(self._db)}update")
         await self.allmodules.commands["update"](m)
 
     async def inline__restart(
@@ -348,7 +348,7 @@ class GeekSettingsMod(loader.Module):
 
         await call.answer(self.strings("restarting"), show_alert=True)
         await call.delete()
-        m = await self._client.send_message("me", ".restart")
+        m = await self._client.send_message("me", f"{utils.get_prefix(self._db)}restart")
         await self.allmodules.commands["restart"](m)
 
     def _flag(self, key: str) -> bool:
@@ -383,7 +383,7 @@ class GeekSettingsMod(loader.Module):
         """Settings of `.settings`, `.watcher` and `.nonick*` in the panel
         (the prefix is on the page of Settings, like .setprefix)"""
         get = functools.partial(self._db.get, main.__name__)
-        prefix = get("command_prefix", False) or "."
+        prefix = utils.get_prefix(self._db)
         remove = self.strings("p_remove")
         watchers, disabled = self.get_watchers()
 
@@ -420,7 +420,7 @@ class GeekSettingsMod(loader.Module):
             ui.section(
                 *watcher_toggles,
                 title=self.strings("p_watchers"),
-                note=self.strings("p_watchers_note"),
+                note=self.strings("p_watchers_note").replace("{prefix}", prefix),
             )
             if watcher_toggles
             else None,
@@ -433,7 +433,7 @@ class GeekSettingsMod(loader.Module):
                 ui.input("nncmd_add", self.strings("p_command"), "", self._miniapp_nonick_command,
                          placeholder="help", submit=self.strings("p_add")),
                 title=self.strings("p_nonick_cmds"),
-                note=self.strings("p_nonick_cmds_note"),
+                note=self.strings("p_nonick_cmds_note").replace("{prefix}", prefix),
             ),
             ui.section(
                 *[
@@ -444,7 +444,7 @@ class GeekSettingsMod(loader.Module):
                 ui.input("nnuser_add", self.strings("p_user"), "", self._miniapp_nonick_user,
                          placeholder=self.strings("p_user_ph"), submit=self.strings("p_add")),
                 title=self.strings("p_nonick_users"),
-                note=self.strings("p_nonick_users_note"),
+                note=self.strings("p_nonick_users_note").replace("{prefix}", prefix),
             ),
         ]
 

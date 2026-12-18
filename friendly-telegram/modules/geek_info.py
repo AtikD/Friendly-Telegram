@@ -75,9 +75,9 @@ class GeekInfoMod(loader.Module):
         "refreshed": "✅ Refreshed",
         # No tags that close the template's <b>: a custom message may put
         # {upd} anywhere, and unbalanced HTML is refused by the Bot API
-        "update_required": "⚠️ Update required <code>.update</code>",
+        "update_required": "⚠️ Update required <code>{prefix}update</code>",
         "up_to_date": "✅ Up-to-date",
-        "p_title": "Card of .info",
+        "p_title": "Card of {prefix}info",
         "p_send": "Send to Saved Messages",
         "p_sent": "Sent to Saved Messages",
         "p_note": "The settings below change the text, buttons and photo. The bot shows this card on /start too",
@@ -115,9 +115,9 @@ class GeekInfoMod(loader.Module):
         "btn_source": "💻 Исходный код",
         "btn_refresh": "🔄 Обновить",
         "refreshed": "✅ Обновлено",
-        "update_required": "⚠️ Нужно обновление <code>.update</code>",
+        "update_required": "⚠️ Нужно обновление <code>{prefix}update</code>",
         "up_to_date": "✅ Последняя версия",
-        "p_title": "Карточка .info",
+        "p_title": "Карточка {prefix}info",
         "p_send": "Отправить в «Избранное»",
         "p_sent": "Отправлено в «Избранное»",
         "p_note": "Настройки ниже меняют текст, кнопки и фото. Эту же карточку бот показывает на /start",
@@ -135,7 +135,7 @@ class GeekInfoMod(loader.Module):
             ui.section(
                 ui.text(preview),
                 ui.button("send", self.strings("p_send"), self._p_send, style="primary"),
-                title=self.strings("p_title"),
+                title=self.strings("p_title").replace("{prefix}", utils.get_prefix(self._db)),
                 note=self.strings("p_note"),
             )
         ]
@@ -212,7 +212,7 @@ class GeekInfoMod(loader.Module):
             "owner": f'<a href="tg://user?id={self._me.id}">{utils.escape_html(get_display_name(self._me))}</a>',
             "version": utils.get_version_raw(),
             "build": f'<a href="{gitlink}">{ver[:8] or "Unknown"}</a>',
-            "upd": self.strings(upd) if upd else "",
+            "upd": self.strings(upd).replace("{prefix}", utils.escape_html(utils.get_prefix(self._db))) if upd else "",
             "platform": utils.get_platform_name(),
         }
         default = self.strings("default_message")
@@ -285,9 +285,7 @@ class GeekInfoMod(loader.Module):
             text += self.strings("start_owner").format(
                 uptime=self._format_uptime(time.time() - START_TIME),
                 modules=len(self.allmodules.modules),
-                prefix=utils.escape_html(
-                    self._db.get(main.__name__, "command_prefix", False) or "."
-                ),
+                prefix=utils.escape_html(utils.get_prefix(self._db)),
             )
 
             miniapp = getattr(self.allmodules, "miniapp", None)

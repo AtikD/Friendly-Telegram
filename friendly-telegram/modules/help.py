@@ -50,8 +50,8 @@ class HelpMod(loader.Module):
         "hidden_mod": "🙈 <b>Hidden:</b> {}",
         "shown_mod": "👀 <b>Shown again:</b> {}",
         "partial_access": "\n<i>Only the commands available to you are listed</i>",
-        "p_shown": "Shown in .help",
-        "p_shown_note": "A hidden module still works, it is only left out of the list, like .helphide",
+        "p_shown": "Shown in {prefix}help",
+        "p_shown_note": "A hidden module still works, it is only left out of the list, like {prefix}helphide",
     }
 
     strings_ru = {
@@ -78,8 +78,8 @@ class HelpMod(loader.Module):
         "hidden_mod": "🙈 <b>Скрыто:</b> {}",
         "shown_mod": "👀 <b>Снова видно:</b> {}",
         "partial_access": "\n<i>Показаны только доступные вам команды</i>",
-        "p_shown": "Показывать в .help",
-        "p_shown_note": "Скрытый модуль продолжает работать, его просто нет в списке, как в .helphide",
+        "p_shown": "Показывать в {prefix}help",
+        "p_shown_note": "Скрытый модуль продолжает работать, его просто нет в списке, как в {prefix}helphide",
     }
 
     # ---------------------------------------------------------- mini app page
@@ -103,8 +103,8 @@ class HelpMod(loader.Module):
                     ui.toggle(f"show:{name}", name, name not in hidden, functools.partial(self._p_show, name))
                     for name in names
                 ],
-                title=self.strings("p_shown"),
-                note=self.strings("p_shown_note"),
+                title=self.strings("p_shown").replace("{prefix}", self._prefix()),
+                note=self.strings("p_shown_note").replace("{prefix}", self._prefix()),
             )
         ]
 

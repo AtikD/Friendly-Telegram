@@ -90,11 +90,11 @@ class GeekSecurityMod(loader.Module):
         "perm_set": "Security value set!",
         "mask_set": "Bounding mask value set!",
         "p_you": "you, always an owner",
-        "p_owner_note": "Full access, including code execution. Like .owneradd",
-        "p_sudo_note": "Most commands, but not the owner-only ones. Like .sudoadd",
+        "p_owner_note": "Full access, including code execution. Like {prefix}owneradd",
+        "p_sudo_note": "Most commands, but not the owner-only ones. Like {prefix}sudoadd",
         "p_support_note": (
             "Only commands allowed for support, and only after Support is turned on "
-            "in Allowed globally below. Like .supportadd"
+            "in Allowed globally below. Like {prefix}supportadd"
         ),
         "p_user": "Add user",
         "p_user_ph": "id or @username",
@@ -105,7 +105,7 @@ class GeekSecurityMod(loader.Module):
         "p_added": "{} added to the group {}",
         "p_self": "You can't add or remove yourself",
         "p_global": "Allowed globally",
-        "p_global_note": "Bounding mask, like .security: a group turned off here can't run any command",
+        "p_global_note": "Bounding mask, like {prefix}security: a group turned off here can't run any command",
         "p_owner_mask": "Owner can't be turned off: you would lose access to your commands",
         "p_user_not_found": "Can't find {}",
         "p_not_user": "{} is not a user",
@@ -167,11 +167,11 @@ class GeekSecurityMod(loader.Module):
         "group_member": "👥 Участник группы",
         "pm": "🤙 В личке",
         "p_you": "вы, всегда владелец",
-        "p_owner_note": "Полный доступ, включая выполнение кода. Как .owneradd",
-        "p_sudo_note": "Большинство команд, кроме доступных только владельцу. Как .sudoadd",
+        "p_owner_note": "Полный доступ, включая выполнение кода. Как {prefix}owneradd",
+        "p_sudo_note": "Большинство команд, кроме доступных только владельцу. Как {prefix}sudoadd",
         "p_support_note": (
             "Только команды для поддержки, и только после включения «Поддержка» "
-            "в «Разрешено глобально» ниже. Как .supportadd"
+            "в «Разрешено глобально» ниже. Как {prefix}supportadd"
         ),
         "p_user": "Добавить пользователя",
         "p_user_ph": "ID или @username",
@@ -182,7 +182,7 @@ class GeekSecurityMod(loader.Module):
         "p_added": "{} добавлен в группу {}",
         "p_self": "Нельзя добавить или убрать себя",
         "p_global": "Разрешено глобально",
-        "p_global_note": "Общая маска, как в .security: выключенная здесь группа не может выполнять никакие команды",
+        "p_global_note": "Общая маска, как в {prefix}security: выключенная здесь группа не может выполнять никакие команды",
         "p_owner_mask": "Владельца выключить нельзя: вы потеряете доступ к своим командам",
         "p_user_not_found": "Не удалось найти {}",
         "p_not_user": "{} — не пользователь",
@@ -195,7 +195,12 @@ class GeekSecurityMod(loader.Module):
 
     async def miniapp_page(self) -> list:
         """Security groups and the global bounding mask"""
-        s = self.strings
+        prefix = utils.get_prefix(self._db)
+
+        def s(key):
+            # Notes name commands: with the prefix that is set
+            return self.strings(key).replace("{prefix}", prefix)
+
         me = (await self._client.get_me(True)).user_id
         sections = []
 
