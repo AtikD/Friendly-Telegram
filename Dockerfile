@@ -70,5 +70,10 @@ COPY --chown=ftg:ftg . .
 ARG REPO_URL=https://github.com/AtikD/Friendly-Telegram
 RUN if [ -d .git ]; then git remote set-url origin "${REPO_URL}"; fi
 
+# Healthy while an account gets answers from Telegram: the userbot touches the
+# file every minute (`main._health_beat`). Waiting for a login is unhealthy
+HEALTHCHECK --interval=1m --timeout=10s --start-period=3m --retries=3 \
+    CMD test -n "$(find /tmp/ftg-healthy -mmin -3 2>/dev/null)"
+
 # The entrypoint of the volume (updated by `.update`), else the image's one
 ENTRYPOINT ["bash", "-c", "f=/app/docker-entrypoint.sh; [ -f \"$f\" ] || f=/usr/local/bin/docker-entrypoint.sh; exec bash \"$f\" \"$@\"", "docker-entrypoint"]

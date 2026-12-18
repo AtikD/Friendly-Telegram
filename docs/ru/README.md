@@ -17,7 +17,7 @@ docker compose run --rm userbot --no-miniapp   # вход, затем Ctrl+C
 docker compose up -d
 ```
 
-Логи: `docker compose logs -f`. Перед любым `docker compose run` останавливайте контейнер.
+Логи: `docker compose logs -f`. Перед любым `docker compose run` останавливайте контейнер. `docker compose ps` показывает `healthy`, пока юзербот получает ответы от Telegram, и `unhealthy`, если он завис, потерял связь или ждёт входа.
 
 Обновление — командой `.update`, как и при других способах установки. Пересобирать образ нужно, только если после `.update` юзербот сам об этом напишет: так бывает, когда меняются инструменты в образе (Python, uv, cloudflared).
 

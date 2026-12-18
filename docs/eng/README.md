@@ -17,7 +17,7 @@ docker compose run --rm userbot --no-miniapp   # log in, then Ctrl+C
 docker compose up -d
 ```
 
-Logs: `docker compose logs -f`. Stop the container before any `docker compose run`.
+Logs: `docker compose logs -f`. Stop the container before any `docker compose run`. `docker compose ps` shows `healthy` while the userbot gets answers from Telegram, and `unhealthy` if it hangs, lost the connection or waits for a login.
 
 Update with `.update`, like with the other ways to install. Rebuild the image only when the userbot says so after `.update`: that happens when the tools in the image change (Python, uv, cloudflared).
 

@@ -39,6 +39,7 @@ from telethon.errors.rpcerrorlist import (
 from telethon.network.connection import ConnectionTcpFull
 from telethon.network.connection import ConnectionTcpMTProxyRandomizedIntermediate
 from telethon.sessions import StringSession
+from telethon.tl.functions.updates import GetStateRequest
 
 from . import log, utils, loader
 from .database import backend, frontend
@@ -292,6 +293,30 @@ EXIT_STOPPED = 76
 # the process: run.ps1 starts the userbot again (see `updater.restart`)
 EXIT_RESTART = 75
 
+# Docker's HEALTHCHECK looks at the age of this file (see Dockerfile): it is
+# touched while at least one account gets answers from Telegram
+HEALTH_FILE = "/tmp/ftg-healthy"
+HEALTH_INTERVAL = 60
+
+
+async def _health_beat(clients):
+    """In Docker (`FTG_DOCKER`) touch `HEALTH_FILE` every minute when a light
+    request of any account succeeds. A process that hangs or lost Telegram
+    stops touching it, and the container turns unhealthy"""
+    while True:
+        for client in clients:
+            try:
+                await asyncio.wait_for(client(GetStateRequest()), timeout=30)
+            except Exception:  # not connected yet, network down, stopped
+                continue
+            try:
+                with open(HEALTH_FILE, "a"):
+                    os.utime(HEALTH_FILE)
+            except OSError:
+                logging.debug("Can't touch the health file", exc_info=True)
+            break
+        await asyncio.sleep(HEALTH_INTERVAL)
+
 
 def need_login(reason):
     """Login needs a terminal: stop instead of waiting for input forever"""
@@ -536,11 +561,17 @@ def main():  # noqa: C901
 
     watcher = install_stop_handlers(loop, clients)
 
+    health = None
+    if os.environ.get("FTG_DOCKER") == "1" and clients:
+        health = loop.create_task(_health_beat(clients))
+
     loops = [amain_wrapper(client, clients, panel, arguments) for client in clients]
     started = loop.run_until_complete(asyncio.gather(*loops))
 
     if watcher is not None:
         watcher.cancel()
+    if health is not None:
+        health.cancel()
 
     if panel is not None:
         loop.run_until_complete(panel.stop())
