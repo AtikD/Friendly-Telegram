@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 """Loads modules from disk and dispatches stuff, and stores state"""
 
@@ -309,18 +310,18 @@ class Modules:
         self.deleted_watchers = []
         self._log_handlers = []
         self.client = None
-        self._initial_registration = True
-        self.added_modules = None
         self.use_inline = use_inline
 
     def register_all(self, mods=None):  # skipcq: PYL-W0613
         """Load all modules in the module directory"""
 
+        cached = []
         if not mods:
             mods = find_modules(os.path.join(utils.get_base_dir(), MODULES_NAME))
 
             if use_fs_for_modules():
-                mods += find_modules(LOADED_MODULES_DIR)
+                cached = find_modules(LOADED_MODULES_DIR)
+                mods += cached
 
         logging.debug(mods)
 
@@ -333,85 +334,106 @@ class Modules:
                 module_name = f"{__package__}.{MODULES_NAME}.{name}"
                 logging.debug(module_name)
                 spec = module_spec(module_name, mod)
-                self.register_module(spec, module_name)
+                # `<file>` means shipped with the userbot (`.help`, premium
+                # emoji). A saved third-party module gets its path, like
+                # `.loadmod <path>`, so it isn't saved again either
+                self.register_module(spec, module_name, mod if mod in cached else "<file>")
             except BaseException as e:
                 logging.exception(f"Failed to load module %s due to {e}:", mod)
 
     def register_module(self, spec, module_name, origin="<file>"):
         """Register single module from importlib spec"""
 
-        # Files of the previous version of a package: `from . import x` would
-        # take them from `sys.modules` instead of the new files
-        for name in [name for name in sys.modules if name.startswith(module_name + ".")]:
+        # The previous version (and its package files: `from . import x`
+        # would take them from `sys.modules` instead of the new files) is
+        # put back if the new one fails, it keeps working
+        previous = {
+            name: mod
+            for name, mod in sys.modules.items()
+            if name == module_name or name.startswith(module_name + ".")
+        }
+        for name in previous:
             del sys.modules[name]
 
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[
-            module_name
-        ] = module  # Do this early for the benefit of RaphielGang compat layer
-        spec.loader.exec_module(module)
-        ret = None
+        try:
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[
+                module_name
+            ] = module  # Do this early for the benefit of RaphielGang compat layer
+            spec.loader.exec_module(module)
+            ret = None
 
-        for key, value in vars(module).items():
-            if key.endswith("Mod") and isinstance(value, type) and issubclass(value, Module):
-                if value.__module__.startswith(module_name + "."):
-                    # The class lives in a file of the package: the module
-                    # is still known (unload, DB of the loader) by the package
-                    value.__module__ = module_name
+            for key, value in vars(module).items():
+                if key.endswith("Mod") and isinstance(value, type) and issubclass(value, Module):
+                    if value.__module__.startswith(module_name + "."):
+                        # The class lives in a file of the package: the module
+                        # is still known (unload, DB of the loader) by the package
+                        value.__module__ = module_name
 
-                ret = value()
+                    ret = value()
 
-        if ret is None:
-            ret = module.register(module_name)
-            if not isinstance(ret, Module):
-                raise TypeError(f"Instance is not a Module, it is {type(ret)}")
+            if ret is None:
+                ret = module.register(module_name)
+                if not isinstance(ret, Module):
+                    raise TypeError(f"Instance is not a Module, it is {type(ret)}")
+        except BaseException:
+            for name in [name for name in sys.modules if name == module_name or name.startswith(module_name + ".")]:
+                del sys.modules[name]
+
+            sys.modules.update(previous)
+            raise
 
         if hasattr(module, "__version__"):
             ret.__version__ = module.__version__
 
-        self.complete_registration(ret)
         ret.__origin__ = origin
+        ret._py_module = module  # see `_release`
+        self.complete_registration(ret)
 
         cls_name = ret.__class__.__name__
 
         if use_fs_for_modules() and origin == "<string>":
             # A module loaded again is a new version: the saved one is replaced
             path = os.path.join(LOADED_MODULES_DIR, cls_name)
-            remove_saved(cls_name)
+            try:
+                remove_saved(cls_name)
 
-            if spec.submodule_search_locations:
-                shutil.copytree(
-                    spec.submodule_search_locations[0], path,
-                    ignore=shutil.ignore_patterns("__pycache__"),
-                )
-            else:
-                with open(path + ".py", "w") as f:
-                    f.write(spec.loader.data.decode("utf-8"))
+                if spec.submodule_search_locations:
+                    shutil.copytree(
+                        spec.submodule_search_locations[0], path,
+                        ignore=shutil.ignore_patterns("__pycache__"),
+                    )
+                else:
+                    with open(path + ".py", "w") as f:
+                        f.write(spec.loader.data.decode("utf-8"))
 
-            logging.debug(f"Saved {cls_name} to file")
+                logging.debug(f"Saved {cls_name} to file")
+            except Exception:
+                # The module itself works, only the copy for the next start is missing
+                logging.exception(f"Can't save {cls_name} to file")
 
         return ret
 
     def register_commands(self, instance):
         """Register commands from instance"""
-        for command in instance.commands.copy():
-            # Verify that command does not already exist, or,
-            # if it does, the command must be from the same class name
-            if command.lower() in self.commands:
+        for command, func in instance.commands.items():
+            # Commands are case-insensitive: the key is always in lower case
+            key = command.lower()
+            if key in self.commands:
                 if (
-                    hasattr(instance.commands[command], "__self__")
-                    and hasattr(self.commands[command], "__self__")
-                    and instance.commands[command].__self__.__class__.__name__
-                    != self.commands[command].__self__.__class__.__name__
+                    hasattr(func, "__self__")
+                    and hasattr(self.commands[key], "__self__")
+                    and func.__self__.__class__.__name__
+                    != self.commands[key].__self__.__class__.__name__
                 ):
                     logging.debug("Duplicate command %s", command)
 
-                logging.debug("Replacing command for %r", self.commands[command])
+                logging.debug("Replacing command for %r", self.commands[key])
 
-            if not instance.commands[command].__doc__:
+            if not func.__doc__:
                 logging.debug("Missing docs for %s", command)
 
-            self.commands.update({command.lower(): instance.commands[command]})
+            self.commands[key] = func
 
     def register_watcher(self, instance):
         """Register watcher from instance"""
@@ -446,40 +468,97 @@ class Modules:
         instance.allmodules = self
         instance.geektg = True
         instance.log = self.log  # Like botlog from PP
-        for module in self.modules:
-            if module.__class__.__name__ == instance.__class__.__name__:
-                logging.debug("Removing module for update %r", module)
-                self.modules.remove(module)
-                asyncio.ensure_future(
-                    asyncio.wait_for(asyncio.gather(module.on_unload()), timeout=5)
-                )
+        # The old version stops answering now and finishes its `on_unload`
+        # before the new `client_ready` (`send_ready_one` waits for it). If
+        # the new version fails, the module is gone: it was unloaded already
+        instance._replaced = [
+            self.remove_instance(module, aliases=False)
+            for module in self.modules.copy()
+            if module.__class__.__name__ == instance.__class__.__name__
+        ]
 
         self.modules += [instance]
 
-    def dispatch(self, command):
-        """Dispatch command to appropriate module"""
-        change = LAYOUT_SWITCH
+    def remove_instance(self, module, aliases=True) -> asyncio.Future:
+        """Forget a module instance: its commands, watchers, inline forms and
+        (with `aliases`) the aliases of its commands. A new version of the
+        module keeps the aliases. Returns the task of `_release`. Removing
+        it again does nothing: `on_unload` is called once"""
+        if getattr(module, "_removal", None) is not None:
+            return module._removal
+
+        logging.debug("Removing module %r", module)
+        if module in self.modules:
+            self.modules.remove(module)
+
+        own = list(getattr(module, "commands", {}).values())
+
+        def of_module(func) -> bool:
+            return getattr(func, "__self__", None) is module or func in own
+
+        names = [name for name, func in self.commands.items() if of_module(func)]
+        for name in names:
+            del self.commands[name]
+
+        if aliases:
+            for alias, command in self.aliases.copy().items():
+                if command.lower() in names:
+                    del self.aliases[alias]
+
+        # In place: the dispatcher may be iterating over them
+        self.watchers[:] = [func for func in self.watchers if not of_module(func)]
+        self.deleted_watchers[:] = [func for func in self.deleted_watchers if not of_module(func)]
+
+        # Buttons of its forms would call code of the removed module
+        unload_forms_of = getattr(getattr(self, "inline", None), "unload_forms_of", None)
+        if unload_forms_of is not None:
+            unload_forms_of([module])
+
+        module._removal = asyncio.ensure_future(self._release(module))
+        return module._removal
+
+    @staticmethod
+    async def _release(module):
+        """Let a removed module clean up and forget its code. Every `.loadmod`
+        gets a new name, so old versions would stay in memory until a restart"""
         try:
-            return command, self.commands[command.lower()]
-        except KeyError:
-            try:
-                cmd = self.aliases[command.lower()]
-                return cmd, self.commands[cmd.lower()]
-            except KeyError:
-                try:
-                    cmd = self.aliases[str.translate(command, change).lower()]
-                    return cmd, self.commands[cmd.lower()]
-                except KeyError:
-                    try:
-                        cmd = str.translate(command, change).lower()
-                        return cmd, self.commands[cmd.lower()]
-                    except KeyError:
-                        return command, None
+            await asyncio.wait_for(asyncio.gather(module.on_unload()), timeout=5)
+        except Exception:
+            logging.exception("Failed to unload module %r", module)
+
+        py_module = getattr(module, "_py_module", None)
+        path = getattr(py_module, "__path__", None)
+        if path and os.path.dirname(os.path.abspath(path[0])) == os.path.abspath(PACKAGES_DIR):
+            # Unpacked from an archive for this load only (`.loadmod` of a
+            # folder on disk is loaded in place and is never removed)
+            shutil.rmtree(path[0], ignore_errors=True)
+
+        # Names are reused by `.dlmod` and by other accounts of the process:
+        # the entry may already be another module
+        name = module.__module__
+        if py_module is None or sys.modules.get(name) is not py_module:
+            return
+
+        for key in [key for key in sys.modules if key == name or key.startswith(name + ".")]:
+            del sys.modules[key]
+
+    def dispatch(self, command):
+        """Dispatch command to appropriate module: the command itself, an
+        alias, then both typed with the other keyboard layout"""
+        swapped = str.translate(command, LAYOUT_SWITCH).lower()
+        for name in (command, self.aliases.get(command.lower()), self.aliases.get(swapped), swapped):
+            if name is not None and name.lower() in self.commands:
+                return name, self.commands[name.lower()]
+
+        return command, None
 
     def send_config(self, db, babel, skip_hook=False):
-        """Configure modules"""
-        for mod in self.modules:
-            self.send_config_one(mod, db, babel, skip_hook)
+        """Configure modules. A module that fails is removed, the rest start"""
+        for mod in self.modules.copy():
+            try:
+                self.send_config_one(mod, db, babel, skip_hook)
+            except Exception:
+                self.remove_instance(mod)
 
     @staticmethod
     def send_config_one(mod, db, babel=None, skip_hook=False):
@@ -538,7 +617,7 @@ class Modules:
         try:
             # A broken module is logged and unloaded by `send_ready_one`. It
             # re-raises for `.loadmod`, but here it must not stop the rest
-            # (aliases in `_client_ready2`, `added_modules`)
+            # (aliases in `_client_ready2`)
             await asyncio.gather(
                 *[
                     self.send_ready_one(mod, client, db, allclients)
@@ -552,25 +631,31 @@ class Modules:
         except Exception as e:
             logging.exception(f"Failed to send mod init complete signal due to {e}")
 
-        if self.added_modules:
-            await self.added_modules(self)
-
-    async def send_ready_one(self, mod, client, db, allclients):
+    async def send_ready_one(self, mod, client, db, allclients) -> bool:
+        """Start a module. `False` if it unloaded itself (`ModUnload`), other
+        errors are raised. Either way it is removed"""
         mod.allclients = allclients
         mod.inline = self.inline
 
+        # The replaced version must finish `on_unload` first: both may use
+        # the same chats, files or handlers
+        replaced, mod._replaced = getattr(mod, "_replaced", []), []
+        if replaced:
+            await asyncio.gather(*replaced, return_exceptions=True)
+
         try:
             await mod.client_ready(client, db)
-        except ModUnload:
-            logging.debug(f"Unloading module {mod}, because it raised ModUnload")
-            self.modules.remove(mod)
+        except ModUnload as e:
+            logging.warning(f"Module {mod.__class__.__name__} unloaded itself: {e}")
+            self.remove_instance(mod)
+            return False  # don't register its commands and watchers
         except Exception as e:
             logging.exception(
                 f"Failed to send mod init complete"
                 f"signal for %r due to {e}, attempting unload",
                 mod,
             )
-            self.modules.remove(mod)
+            self.remove_instance(mod)
             raise
 
         if not hasattr(mod, "commands"):
@@ -582,10 +667,12 @@ class Modules:
         if not hasattr(mod, "callback_handlers"):
             mod.callback_handlers = get_callback_handlers(mod)
 
+        if mod not in self.modules:
+            return False  # replaced or unloaded while starting
+
         self.register_commands(mod)
         self.register_watcher(mod)
-        if not self._initial_registration and self.added_modules:
-            await self.added_modules(self)
+        return True
 
     def get_classname(self, name):
         return next(
@@ -598,52 +685,20 @@ class Modules:
         )
 
     def unload_module(self, classname):
-        """Remove module and all stuff from it"""
+        """Remove module and all stuff from it. `classname` is the class name
+        or the module name, in any case. Returns names of removed modules"""
         worked = []
-        to_remove = []
+        wanted = classname.lower()
 
         for module in self.modules.copy():
-            if classname in (module.name, module.__class__.__name__):
+            names = (str(getattr(module, "name", "")), module.__class__.__name__)
+            if wanted in (name.lower() for name in names):
                 worked += [module.__module__]
 
                 if use_fs_for_modules():
                     remove_saved(module.__class__.__name__)
 
-                logging.debug("Removing module for unload %r", module)
-                self.modules.remove(module)
-
-                asyncio.ensure_future(
-                    asyncio.wait_for(asyncio.gather(module.on_unload()), timeout=5)
-                )
-
-                to_remove += module.commands.values()
-                if hasattr(module, "watcher"):
-                    to_remove += [module.watcher]
-                if hasattr(module, "deleted_watcher"):
-                    to_remove += [module.deleted_watcher]
-
-        logging.debug("to_remove: %r", to_remove)
-        for watcher in self.watchers.copy():
-            if watcher in to_remove:
-                logging.debug("Removing watcher for unload %r", watcher)
-                self.watchers.remove(watcher)
-
-        for watcher in self.deleted_watchers.copy():
-            if watcher in to_remove:
-                logging.debug("Removing deleted watcher for unload %r", watcher)
-                self.deleted_watchers.remove(watcher)
-
-        aliases_to_remove = []
-
-        for name, command in self.commands.copy().items():
-            if command in to_remove:
-                logging.debug("Removing command for unload %r", command)
-                del self.commands[name]
-                aliases_to_remove.append(name)
-
-        for alias, command in self.aliases.copy().items():
-            if command in aliases_to_remove:
-                del self.aliases[alias]
+                self.remove_instance(module)
 
         return worked
 

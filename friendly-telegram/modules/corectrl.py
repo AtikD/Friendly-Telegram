@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import functools
 
@@ -45,6 +46,7 @@ class CoreMod(loader.Module):
         ),
         "alias_created": "✅ <b>Alias created. Access it with</b> <code>{}</code>",
         "aliases": "<b>Aliases:</b>\n",
+        "alias_inactive": "<i>(inactive: no such command now)</i>",
         "no_command": "🚫 <b>Command</b> <code>{}</code> <b>does not exist</b>",
         "alias_args": "🚫 <b>You must provide a command and the alias for it</b>",
         "delalias_args": "🚫 <b>You must provide the alias name</b>",
@@ -79,6 +81,7 @@ class CoreMod(loader.Module):
             "p_alias_bad": "Enter two words: the alias and the command",
             "p_alias_no_cmd": "Command {} not found",
             "p_alias_added": "Alias {} added",
+            "p_alias_inactive": "Inactive: no such command now",
             "p_chats": "Chats where the userbot is off",
             "p_chats_note": "Commands and watchers don't work there, like .blacklist",
             "p_chat_new": "Chat id",
@@ -115,6 +118,24 @@ class CoreMod(loader.Module):
     )
 
     strings_ru = {
+        "_cls_doc": "Основные настройки юзербота",
+        "_cmd_doc_ftgver": "Показать версию GeekTG",
+        "_cmd_doc_blacklist": "[id] - Отключить юзербота в чате",
+        "_cmd_doc_unblacklist": "[id] - Снова включить юзербота в чате",
+        "_cmd_doc_blacklistuser": "[id] - Запретить пользователю выполнять команды",
+        "_cmd_doc_unblacklistuser": "[id] - Снова разрешить пользователю доступные ему команды",
+        "_cmd_doc_setprefix": "<символ> - Сменить префикс команд",
+        "_cmd_doc_aliases": "Показать все алиасы",
+        "_cmd_doc_addalias": "<алиас> <команда> - Добавить алиас для команды",
+        "_cmd_doc_delalias": "<алиас> - Удалить алиас",
+        "_cmd_doc_addtrnsl": "<пакет> - Добавить пакет перевода\nПосле этого нужен перезапуск",
+        "_cmd_doc_cleartrnsl": "Удалить все пакеты перевода",
+        "_cmd_doc_setlang": (
+            "[языки] - Сменить язык юзербота и панели\n"
+            "Коды ISO 639-1 через пробел, по порядку предпочтения\n"
+            "Без аргументов переводы отключаются"
+        ),
+        "_cmd_doc_cleardb": "Очистить всю базу: полный сброс настроек",
         "too_many_args": "🚫 <b>Слишком много аргументов</b>",
         "blacklisted": "✅ <b>Юзербот выключен в чате {}</b>",
         "unblacklisted": "✅ <b>Юзербот снова работает в чате {}</b>",
@@ -122,6 +143,7 @@ class CoreMod(loader.Module):
         "user_unblacklisted": "✅ <b>Пользователю {} снова разрешены команды юзербота</b>",
         "alias_created": "✅ <b>Алиас создан. Используйте его так:</b> <code>{}</code>",
         "aliases": "<b>Алиасы:</b>\n",
+        "alias_inactive": "<i>(не работает: такой команды сейчас нет)</i>",
         "no_command": "🚫 <b>Команды</b> <code>{}</code> <b>не существует</b>",
         "alias_args": "🚫 <b>Укажите команду и алиас для неё</b>",
         "delalias_args": "🚫 <b>Укажите имя алиаса</b>",
@@ -157,6 +179,7 @@ class CoreMod(loader.Module):
         "p_alias_bad": "Введите два слова: алиас и команду",
         "p_alias_no_cmd": "Команда {} не найдена",
         "p_alias_added": "Алиас {} добавлен",
+        "p_alias_inactive": "Не работает: такой команды сейчас нет",
         "p_chats": "Чаты, где юзербот выключен",
         "p_chats_note": "Там не работают команды и вотчеры, как в .blacklist",
         "p_chat_new": "ID чата",
@@ -211,9 +234,9 @@ class CoreMod(loader.Module):
             ),
             ui.section(
                 *[
-                    ui.item(f"alias:{alias}", f"{alias} → {prefix}{cmd}", action=remove,
-                            on_action=functools.partial(self._p_del_alias, alias))
-                    for alias, cmd in sorted(self.allmodules.aliases.items())
+                    ui.item(f"alias:{alias}", f"{alias} → {prefix}{cmd}", None if active else s("p_alias_inactive"),
+                            action=remove, on_action=functools.partial(self._p_del_alias, alias))
+                    for alias, (cmd, active) in self._aliases().items()
                 ],
                 ui.input("alias_add", s("p_alias_new"), "", self._p_add_alias, placeholder=s("p_alias_ph"), submit=s("p_add")),
                 title=s("p_aliases"),
@@ -271,14 +294,21 @@ class CoreMod(loader.Module):
         if not self.allmodules.add_alias(alias, cmd):
             raise ui.UIError(self.strings("p_alias_no_cmd").format(cmd))
 
-        # Same storage as .addalias: restored on start by `_client_ready2`
-        self._db.set(__name__, "aliases", {**(self._db.get(__name__, "aliases") or {}), alias: cmd})
+        self._save_alias(alias, cmd)
         return self.strings("p_alias_added").format(alias)
 
     def _p_del_alias(self, alias: str) -> None:
         self.allmodules.remove_alias(alias)
-        current = dict(self._db.get(__name__, "aliases") or {})
-        current.pop(alias, None)
+        self._save_alias(alias, None)
+
+    def _save_alias(self, alias: str, cmd: str = None) -> None:
+        """Remember an alias (`cmd=None`: forget it), `_client_ready2` restores
+        them on start. In lower case, as `Modules.add_alias` keeps them"""
+        alias = alias.lower().strip()
+        saved = self._db.get(__name__, "aliases") or {}
+        current = {a: c for a, c in saved.items() if a.lower().strip() != alias}
+        if cmd is not None:
+            current[alias] = cmd
         self._db.set(__name__, "aliases", current)
 
     def _p_set_list(self, key: str, value, add: bool) -> None:
@@ -458,12 +488,24 @@ class CoreMod(loader.Module):
     @loader.owner
     async def aliasescmd(self, message: Message) -> None:
         """Print all your aliases"""
-        aliases = self.allmodules.aliases
         string = self.strings("aliases", message)
 
-        string += "\n".join([f"\n{i}: {y}" for i, y in aliases.items()])
+        string += "\n".join(
+            f"\n{utils.escape_html(alias)}: {utils.escape_html(cmd)}"
+            + ("" if active else " " + self.strings("alias_inactive", message))
+            for alias, (cmd, active) in self._aliases().items()
+        )
 
         await utils.answer(message, string)
+
+    def _aliases(self) -> dict:
+        """{alias: (command, works)}: the working ones and the saved ones,
+        whose command is missing now (its module is unloaded or failed)"""
+        found = {alias: (cmd, True) for alias, cmd in self.allmodules.aliases.items()}
+        for alias, cmd in (self._db.get(__name__, "aliases") or {}).items():
+            found.setdefault(alias.lower().strip(), (cmd, False))
+
+        return dict(sorted(found.items()))
 
     @loader.owner
     async def addaliascmd(self, message: Message) -> None:
@@ -478,9 +520,7 @@ class CoreMod(loader.Module):
         ret = self.allmodules.add_alias(alias, cmd)
 
         if ret:
-            self._db.set(
-                __name__, "aliases", {**(self._db.get(__name__, "aliases") or {}), alias: cmd}
-            )
+            self._save_alias(alias, cmd)
             await utils.answer(
                 message,
                 self.strings("alias_created", message).format(utils.escape_html(alias)),
@@ -501,12 +541,11 @@ class CoreMod(loader.Module):
             return
 
         alias = args[0]
-        ret = self.allmodules.remove_alias(alias)
+        # A saved alias of a missing command isn't active, but can be deleted
+        ret = self.allmodules.remove_alias(alias) or alias.lower().strip() in self._aliases()
 
         if ret:
-            current = self._db.get(__name__, "aliases")
-            del current[alias]
-            self._db.set(__name__, "aliases", current)
+            self._save_alias(alias, None)
             await utils.answer(
                 message,
                 self.strings("alias_removed", message).format(utils.escape_html(alias)),
@@ -517,6 +556,7 @@ class CoreMod(loader.Module):
                 self.strings("no_alias", message).format(utils.escape_html(alias)),
             )
 
+    @loader.owner
     async def addtrnslcmd(self, message: Message) -> None:
         """Add a translation pack
         .addtrnsl <pack>
@@ -535,6 +575,7 @@ class CoreMod(loader.Module):
 
         await utils.answer(message, self.strings("trnsl_saved", message))
 
+    @loader.owner
     async def cleartrnslcmd(self, message: Message) -> None:
         """Remove all translation packs"""
         self._db.set(main.__name__, "langpacks", [])
@@ -561,10 +602,7 @@ class CoreMod(loader.Module):
         await utils.answer(message, self.strings("db_cleared", message))
 
     async def _client_ready2(self, client, db):  # skicpq: PYL-W0613
-        ret = {
-            alias: cmd
-            for alias, cmd in db.get(__name__, "aliases", {}).items()
-            if self.allmodules.add_alias(alias, cmd)
-        }
-
-        db.set(__name__, "aliases", ret)
+        # Aliases of missing commands stay in the database: their module may
+        # have failed to download only this time
+        for alias, cmd in (db.get(__name__, "aliases") or {}).items():
+            self.allmodules.add_alias(alias, cmd)

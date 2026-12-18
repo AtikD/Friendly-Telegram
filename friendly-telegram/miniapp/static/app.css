@@ -663,7 +663,6 @@ body.has-bottom-bar .bottom-bar { display: flex; }
   color: var(--hint);
   font-size: 15px;
 }
-.boot[hidden] { display: none; }
 body.booting .tabbar, body.booting main { display: none; }
 .boot-spinner {
   width: 30px;

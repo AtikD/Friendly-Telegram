@@ -19,7 +19,7 @@ import os
 import platform
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import aiogram
 import telethon
@@ -49,6 +49,25 @@ PUBLIC_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex, nofollow",
 }
+# The panel itself (`/` and `/static/`): only own scripts and Telegram's, no
+# inline or `eval`ed code, so a text from a module or a log line can't run.
+# Styles stay open: telegram-web-app.js adds a `<style>` in its debug mode.
+# No `default-src`: on iOS the script opens `tg://` links in an iframe
+PANEL_HEADERS = {
+    "Content-Security-Policy": (
+        "script-src 'self' https://telegram.org; object-src 'none'; base-uri 'none'; "
+        "form-action 'none'; connect-src 'self'"
+    ),
+    # The tunnel url opens the panel: links to other sites don't get it
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+# Modules the panel can't unload: without them neither the panel nor the
+# commands can restart, update or install anything
+LOCKED_MODULES = ("UpdaterMod", "LoaderMod")
+# `Content.type` of a module's site: a bare MIME type, the charset is added
+# by the server for text types
+CONTENT_TYPE = re.compile(r"[\w.+-]+/[\w.+-]+", re.ASCII)
 # Payload of `t.me/<bot>?start=`: `<module class>-<path>`, the limit is Telegram's
 START_PAYLOAD = re.compile(r"(?P<name>\w+)-(?P<path>[\w-]+)", re.ASCII)
 MAX_START_PAYLOAD = 64
@@ -91,6 +110,8 @@ ERRORS = {
         "Can't do it": "Не получилось",
         "Unknown log level": "Неизвестный уровень логов",
         "Bad limit": "Неверный лимит",
+        "{name} can't be unloaded from the panel: without it nothing could restart, update or install modules":
+            "{name} нельзя выгрузить из панели: без него нельзя ни перезапустить, ни обновить, ни установить модули",
         # ui.coerce and ui.resolve_user
         "Value must be true or false": "Значение должно быть true или false",
         "Value must be a string": "Значение должно быть строкой",
@@ -149,7 +170,6 @@ class Account:
     user_id: int
     name: str
     username: str = None
-    extra_owners: list = field(default_factory=list)
 
     @property
     def inline(self):
@@ -170,7 +190,7 @@ class Account:
             if dispatcher is not None
             else []
         )
-        return [self.user_id, *sudo_owners, *self.extra_owners]
+        return [self.user_id, *sudo_owners]
 
     def module(self, class_name):
         return next(
@@ -208,6 +228,34 @@ def _doc(func):
 
 def _json_error(status, message):
     return web.json_response({"error": message}, status=status)
+
+
+def _public_response(content):
+    """Response of a module's site from its `ui.Content`. Raises `TypeError`
+    or `ValueError` for a bad one: the caller logs it and answers 500"""
+    if not isinstance(content, ui.Content):
+        raise TypeError(f"miniapp_public must return ui.Content or None, not {type(content).__name__}")
+
+    body = content.body.encode() if isinstance(content.body, str) else content.body
+    if not isinstance(body, (bytes, bytearray)):
+        raise TypeError(f"Content.body must be bytes or str, not {type(body).__name__}")
+    if not isinstance(content.type, str) or not CONTENT_TYPE.fullmatch(content.type):
+        raise ValueError(f"Content.type must be a bare MIME type like text/html, not {content.type!r}")
+    if type(content.status) is not int or not 200 <= content.status <= 599:
+        raise ValueError(f"Bad Content.status {content.status!r}")
+    if type(content.max_age) is not int or content.max_age < 0:
+        raise ValueError(f"Bad Content.max_age {content.max_age!r}")
+
+    return web.Response(
+        body=bytes(body),
+        status=content.status,
+        content_type=content.type,
+        charset="utf-8" if content.type.startswith("text/") else None,
+        headers={
+            **PUBLIC_HEADERS,
+            "Cache-Control": f"private, max-age={content.max_age}" if content.max_age else "no-store",
+        },
+    )
 
 
 class ApiError(Exception):
@@ -289,6 +337,10 @@ class MiniApp:
             own = isinstance(self.tunnel, OwnUrl)
             response.headers["Cache-Control"] = "no-cache" if own else "max-age=3600"
 
+        if request.path == "/" or request.path.startswith("/static/"):
+            for name, value in PANEL_HEADERS.items():
+                response.headers.setdefault(name, value)
+
     # ---------------------------------------------------------------- lifecycle
 
     async def start(self):
@@ -305,7 +357,7 @@ class MiniApp:
             await self._runner.cleanup()
 
     async def register(self, client, modules, db):
-        """Add (or replace after soft restart) account to the panel"""
+        """Add account to the panel"""
         me = await client.get_me()
         account = Account(
             client=client,
@@ -327,6 +379,8 @@ class MiniApp:
 
     async def _on_url(self, url):
         for account in list(self.accounts.values()):
+            if url != self.url:
+                return  # a newer url came while this one was being set
             await self._set_menu_button(account, url)
             self._spawn(self._sync_main_app(account), "setup in BotFather")
 
@@ -416,7 +470,11 @@ class MiniApp:
             return _json_error(e.status, e.reason)
         except Exception as e:
             logger.exception("Mini app request failed")
-            return _json_error(500, f"{type(e).__name__}: {e}")
+            if request.path.startswith("/api/"):  # only owners get here
+                return _json_error(500, f"{type(e).__name__}: {e}")
+            if request.path.startswith("/p/"):
+                return web.Response(status=500, headers={**PUBLIC_HEADERS, "Cache-Control": "no-store"})
+            return web.Response(status=500)
 
     # ---------------------------------------------------------------- pages
 
@@ -444,7 +502,14 @@ class MiniApp:
                 pass  # forged or expired: the same as nobody
 
         name, path = request.match_info["name"], request.match_info["path"]
-        content = None
+        not_found = _public_response(ui.Content(b"Not found", status=404))
+        # The path comes decoded (`..%2F` is `../`): a module serving files by
+        # it must never get a way out of its folder
+        if "\\" in path or "\x00" in path or any(
+            part in ("", ".", "..") for part in path.split("/")
+        ):
+            return not_found
+
         # The module may be loaded in several accounts: the first that knows
         # the path answers
         for account in list(self.accounts.values()):
@@ -455,26 +520,16 @@ class MiniApp:
                 content = module.miniapp_public(path, viewer)
                 if inspect.isawaitable(content):
                     content = await content
+                # Built here too: a bad `Content` fails like the module itself
+                response = None if content is None else _public_response(content)
             except Exception:
                 # A stranger doesn't get the text of the error
                 logger.exception(f"Site of {name} failed")
-                content = ui.Content(b"", status=500)
-            if content is not None:
-                break
+                response = _public_response(ui.Content(b"", status=500))
+            if response is not None:
+                return response
 
-        if content is None:
-            content = ui.Content(b"Not found", status=404)
-
-        return web.Response(
-            body=content.body,
-            status=content.status,
-            content_type=content.type,
-            charset="utf-8" if content.type.startswith("text/") else None,
-            headers={
-                **PUBLIC_HEADERS,
-                "Cache-Control": f"private, max-age={content.max_age}" if content.max_age else "no-store",
-            },
-        )
+        return not_found
 
     def page_url(self, module, path):
         """Url of a page of the module's site or None while there is no public
@@ -532,7 +587,6 @@ class MiniApp:
                 "build_url": build_url,
                 "uptime": int(time.time() - START_TIME),
                 "modules": len(account.modules.modules),
-                "platform": utils.get_platform_name(),
                 "python": platform.python_version(),
                 "telethon": telethon.__version__,
                 "aiogram": aiogram.__version__,
@@ -576,12 +630,13 @@ class MiniApp:
         def check():
             import git
 
+            from .. import main  # Not at the top: main imports the panel
+
             repo = git.Repo(os.path.dirname(utils.get_base_dir()))
-            repo.remote("origin").fetch()
-            branch = repo.active_branch.name
+            repo.remote("origin").fetch(kill_after_timeout=30)
             return [
                 {"sha": c.hexsha[:7], "message": c.summary}
-                for c in repo.iter_commits(f"HEAD..origin/{branch}")
+                for c in main.commits_behind(repo)
             ]
 
         commits = await utils.run_sync(check)
@@ -632,7 +687,6 @@ class MiniApp:
                 {
                     "name": getattr(module, "name", module.__class__.__name__),
                     "class": module.__class__.__name__,
-                    "core": getattr(module, "__origin__", None) == "<file>",
                     "doc": inspect.getdoc(module) or "",
                     "commands": [
                         {"name": name, "doc": _doc(func)}
@@ -640,6 +694,8 @@ class MiniApp:
                     ],
                     "config": len(config) if config else 0,
                     "page": callable(getattr(module, "miniapp_page", None)),
+                    # Unload is refused for it, see `module_unload`
+                    "locked": module.__class__.__name__ in LOCKED_MODULES,
                     # An emoji may take several code points (👨‍👩‍👧‍👦 is 7):
                     # the limit only stops garbage, the icon box clips the rest
                     "icon": str(getattr(module, "miniapp_icon", "") or "")[:16],
@@ -681,6 +737,18 @@ class MiniApp:
         name = str((await request.json()).get("name", "")).strip()
         if not name:
             raise ApiError(400, "Module name is required")
+
+        # The same names as `LoaderMod.unload` matches
+        for module in account.modules.modules:
+            if (
+                module.__class__.__name__ in LOCKED_MODULES
+                and {name, name.capitalize()} & {getattr(module, "name", None), module.__class__.__name__}
+            ):
+                raise ApiError(
+                    403,
+                    "{name} can't be unloaded from the panel: without it nothing could restart, update or install modules",
+                    name=getattr(module, "name", module.__class__.__name__),
+                )
 
         if not self._loader(account).unload(name):
             raise ApiError(404, "Module {name} not found", name=name)
@@ -814,7 +882,6 @@ class MiniApp:
                     {
                         "time": r.created,
                         "level": r.levelname,
-                        "logger": r.name,
                         "text": handler.target.format(r),
                     }
                     for r in records

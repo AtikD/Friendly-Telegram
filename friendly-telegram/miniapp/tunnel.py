@@ -73,6 +73,19 @@ class CloudflareTunnel:
         self.url = None
         self._task = None
         self._proc = None
+        # Running `on_url` calls: the loop keeps only weak references to tasks
+        self._url_tasks = set()
+
+    def _spawn_on_url(self, url):
+        task = asyncio.ensure_future(self.on_url(url))
+        self._url_tasks.add(task)
+
+        def done(task):
+            self._url_tasks.discard(task)
+            if not task.cancelled() and task.exception() is not None:
+                logger.error("Can't apply new mini app url", exc_info=task.exception())
+
+        task.add_done_callback(done)
 
     @property
     def available(self):
@@ -145,10 +158,9 @@ class CloudflareTunnel:
                 if (match := URL_RE.search(line)) and match[0] != self.url:
                     self.url = match[0]
                     logger.info(f"Mini app url: {self.url}")
-                    try:
-                        await self.on_url(self.url)
-                    except Exception:
-                        logger.exception("Can't apply new mini app url")
+                    # Not awaited here: a slow Bot API would stop the reading
+                    # of stderr, and cloudflared blocks on a full pipe
+                    self._spawn_on_url(self.url)
 
             await self._proc.wait()
         finally:

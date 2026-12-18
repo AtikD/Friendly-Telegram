@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import asyncio
 import functools
@@ -47,11 +48,7 @@ VALID_PIP_PACKAGES = re.compile(
     r"^\s*# requires:(?: ?)((?:{url} )*(?:{url}))\s*$".format(url=VALID_URL),
     re.MULTILINE,
 )
-GIT_REGEX = re.compile(
-    r"^https?://github\.com((?:/[a-z0-9-]+){2})(?:/tree/([a-z0-9-]+)((?:/[a-z0-9-]+)*))?/?$",
-    flags=re.IGNORECASE,
-)
-# Seconds to wait for the module repo / GitHub API, so startup can't hang
+# Seconds to wait for the module repo, so startup can't hang
 HTTP_TIMEOUT = 30
 # One `uv pip install` at a time: modules are loaded concurrently on start
 _requirements_lock = asyncio.Lock()
@@ -213,25 +210,6 @@ def unescape_percent(text):
     return out
 
 
-def get_git_api(url):
-    m = GIT_REGEX.search(url)
-
-    if m is None:
-        return None
-
-    branch = m.group(2)
-    path_ = m.group(3)
-    api_url = f"https://api.github.com/repos{m.group(1)}/contents"
-
-    if path_ is not None and len(path_) > 0:
-        api_url += path_
-
-    if branch:
-        api_url += f"?ref={branch}"
-
-    return api_url
-
-
 @loader.tds
 class LoaderMod(loader.Module):
     """Loads modules"""
@@ -250,6 +228,7 @@ class LoaderMod(loader.Module):
         "provide_module": "<b>⚠️ Provide a module to load</b>",
         "bad_unicode": "<b>🚫 Invalid Unicode formatting in module</b>",
         "load_failed": "<b>🚫 Loading failed. See logs for details</b>",
+        "unloaded_itself": "<b>🚫 The module unloaded itself while starting. See logs for the reason</b>",
         "loaded": "<b>📥 Module </b><code>{}</code>{}<b> loaded.</b>{}",
         "no_class": "<b>What class needs to be unloaded?</b>",
         "unloaded": "<b>📤 Module unloaded.</b>",
@@ -258,21 +237,7 @@ class LoaderMod(loader.Module):
         "requirements_installing": "<b>🔄 Installing requirements...</b>",
         "requirements_restart": "<b>🔄 Requirements installed, but a restart is required</b>",
         "all_modules_deleted": "<b>✅ All modules deleted</b>",
-        "no_modules": "<b>⚠️ You have no custom modules!</b>",
-        "searching": "<b>🔍 Searching...</b>",
-        "file": "<b>📥 File of module {}:<b>",
-        "module_link": '📥 <a href="{}">Link</a> for module {}: \n<code>{}</code>',
-        "not_found_info": "🚫 Request to find module with name {} failed due to:",
-        "not_found_c_info": "🚫 Request to find module with command {} failed due to:",
-        "not_found": "<b>🚫 Module was not found</b>",
-        "file_core": "<b>File of core module {}:</b>",
         "loading": "<b>🔄 Loading...</b>",
-        "url_invalid": "<b>🚫 URL invalid</b>",
-        "args_incorrect": "<b>🚫 Args incorrect</b>",
-        "repo_loaded": "<b>✅ Repository loaded</b>",
-        "repo_not_loaded": "<b>🚫 Repository not loaded</b>",
-        "repo_unloaded": "<b>🔄 Repository unloaded, but restart is required to unload repository modules</b>",
-        "repo_not_unloaded": "<b>🚫 Repository not unloaded</b>",
         "single_cmd": "\n📍 <code>{}{}</code> 👉🏻 ",
         "undoc_cmd": "👁‍🗨 No docs",
         "ihandler": "\n🎹 <i>Inline</i>: <code>{}</code> 👉🏻 ",
@@ -293,23 +258,19 @@ class LoaderMod(loader.Module):
         "p_preset_confirm": "Switch to the preset {}? Your list of installed and unloaded modules is reset, restart the userbot after it",
         "p_preset_missing": "Preset {} not found in the repository",
         "p_restart": "Saved, restart the userbot on the Status tab",
-        "p_repos": "Repositories",
-        "p_repos_note": "GitHub folders with modules, all of them are loaded, like .dlrepo",
-        "p_repo_new": "Repository link",
-        "p_repo_confirm": "Load every module from this repository? Modules run code on your account",
-        "p_repo_bad": "This is not a link to a GitHub repository or folder",
-        "p_repo_failed": "Can't load the repository, see the logs",
-        "p_repo_loaded": "Repository loaded",
-        "p_repo_removed": "Removed, its modules are unloaded after a restart",
         "p_installed": "Installed modules",
         "p_clear": "Delete all installed modules",
         "p_clear_confirm": "Delete all installed modules and switch the preset off? Restart the userbot after it",
         "p_clear_note": "Like .clearmodules. Modules are installed and unloaded on the Modules tab",
-        "p_add": "Add",
-        "p_remove": "Remove",
     }
 
     strings_ru = {
+        "_cls_doc": "Загрузка модулей",
+        "_cmd_doc_dlmod": "[модуль или ссылка] - Установить модуль из репозитория\nБез аргументов покажет список",
+        "_cmd_doc_dlpreset": "[набор] - Выбрать набор модулей\nПосле этого юзербот перезапустится",
+        "_cmd_doc_loadmod": "<ответ на файл> - Загрузить модуль из файла",
+        "_cmd_doc_unloadmod": "<модуль> - Выгрузить модуль",
+        "_cmd_doc_clearmodules": "Удалить все установленные модули",
         "repo_config_doc": "Полная ссылка на репозиторий модулей",
         "avail_header": "<b>📥 Официальные модули из репозитория</b>",
         "select_preset": "<b>⚠️ Выберите пресет</b>",
@@ -322,6 +283,7 @@ class LoaderMod(loader.Module):
         "provide_module": "<b>⚠️ Укажите модуль для загрузки</b>",
         "bad_unicode": "<b>🚫 Файл модуля не в кодировке UTF-8</b>",
         "load_failed": "<b>🚫 Не удалось загрузить модуль, подробности в логах</b>",
+        "unloaded_itself": "<b>🚫 Модуль сам выгрузился при запуске, причина в логах</b>",
         "loaded": "<b>📥 Модуль </b><code>{}</code>{}<b> загружен.</b>{}",
         "no_class": "<b>Какой модуль выгрузить?</b>",
         "unloaded": "<b>📤 Модуль выгружен.</b>",
@@ -330,21 +292,7 @@ class LoaderMod(loader.Module):
         "requirements_installing": "<b>🔄 Устанавливаю зависимости...</b>",
         "requirements_restart": "<b>🔄 Зависимости установлены, нужен перезапуск</b>",
         "all_modules_deleted": "<b>✅ Все модули удалены</b>",
-        "no_modules": "<b>⚠️ У вас нет сторонних модулей!</b>",
-        "searching": "<b>🔍 Ищу...</b>",
-        "file": "<b>📥 Файл модуля {}:<b>",
-        "module_link": '📥 <a href="{}">Ссылка</a> на модуль {}: \n<code>{}</code>',
-        "not_found_info": "🚫 Не удалось найти модуль с именем {}:",
-        "not_found_c_info": "🚫 Не удалось найти модуль с командой {}:",
-        "not_found": "<b>🚫 Модуль не найден</b>",
-        "file_core": "<b>Файл встроенного модуля {}:</b>",
         "loading": "<b>🔄 Загружаю...</b>",
-        "url_invalid": "<b>🚫 Неверная ссылка</b>",
-        "args_incorrect": "<b>🚫 Неверные аргументы</b>",
-        "repo_loaded": "<b>✅ Репозиторий загружен</b>",
-        "repo_not_loaded": "<b>🚫 Репозиторий не загружен</b>",
-        "repo_unloaded": "<b>🔄 Репозиторий убран, его модули выгрузятся после перезапуска</b>",
-        "repo_not_unloaded": "<b>🚫 Репозиторий не убран</b>",
         "undoc_cmd": "👁‍🗨 Нет описания",
         "ihandler": "\n🎹 <i>Инлайн</i>: <code>{}</code> 👉🏻 ",
         "undoc_ihandler": "👁‍🗨 Нет описания",
@@ -364,20 +312,10 @@ class LoaderMod(loader.Module):
         "p_preset_confirm": "Переключить на пресет {}? Список установленных и выгруженных модулей сбросится, затем перезапустите юзербот",
         "p_preset_missing": "Пресет {} не найден в репозитории",
         "p_restart": "Сохранено, перезапустите юзербот на вкладке «Статус»",
-        "p_repos": "Репозитории",
-        "p_repos_note": "Папки GitHub с модулями, загружаются все модули, как в .dlrepo",
-        "p_repo_new": "Ссылка на репозиторий",
-        "p_repo_confirm": "Загрузить все модули из этого репозитория? Модули выполняют код на вашем аккаунте",
-        "p_repo_bad": "Это не ссылка на репозиторий или папку GitHub",
-        "p_repo_failed": "Не удалось загрузить репозиторий, смотрите логи",
-        "p_repo_loaded": "Репозиторий загружен",
-        "p_repo_removed": "Убрано, его модули выгрузятся после перезапуска",
         "p_installed": "Установлено модулей",
         "p_clear": "Удалить все установленные модули",
         "p_clear_confirm": "Удалить все установленные модули и отключить пресет? Затем перезапустите юзербот",
         "p_clear_note": "Как .clearmodules. Устанавливать и выгружать модули можно на вкладке «Модули»",
-        "p_add": "Добавить",
-        "p_remove": "Убрать",
     }
 
     # ---------------------------------------------------------- mini app page
@@ -385,11 +323,10 @@ class LoaderMod(loader.Module):
     miniapp_icon = "📦"
 
     def miniapp_page(self) -> list:
-        """Preset, repositories and removing all modules"""
+        """Preset and removing all modules"""
         s = self.strings
         chosen = self._db.get(__name__, "chosen_preset", None)
         current = "minimal" if chosen in (None, "none") else chosen  # see get_repo_list
-        repos = sorted(self._db.get(__name__, "loaded_repositories", []))
         installed = self._db.get(__name__, "loaded_modules", [])
 
         return [
@@ -403,16 +340,6 @@ class LoaderMod(loader.Module):
                 ],
                 title=s("p_presets"),
                 note=s("p_presets_note"),
-            ),
-            ui.section(
-                *[
-                    ui.item(f"repo:{url}", url, action=s("p_remove"), on_action=functools.partial(self._p_repo_remove, url))
-                    for url in repos
-                ],
-                ui.input("repo_add", s("p_repo_new"), "", self._p_repo_add, placeholder="https://github.com/user/repo",
-                         submit=s("p_add"), confirm=s("p_repo_confirm")),
-                title=s("p_repos"),
-                note=s("p_repos_note"),
             ),
             ui.section(
                 ui.row(s("p_installed"), len(installed)),
@@ -432,21 +359,6 @@ class LoaderMod(loader.Module):
 
         # Same as .dlpreset, but the restart is left to the Status tab
         return self.strings("p_restart")
-
-    async def _p_repo_add(self, value: str) -> str:
-        url = value.strip()
-        git_api = get_git_api(url)
-        if git_api is None:
-            raise ui.UIError(self.strings("p_repo_bad"))
-
-        if not await self._add_repo(url, git_api):
-            raise ui.UIError(self.strings("p_repo_failed"))
-
-        return self.strings("p_repo_loaded")
-
-    def _p_repo_remove(self, url: str) -> str:
-        self._remove_repo(url)
-        return self.strings("p_repo_removed")
 
     def _p_clear(self) -> str:
         self._clear_modules()
@@ -474,24 +386,6 @@ class LoaderMod(loader.Module):
         self._db.set(__name__, "loaded_modules", [])
         self._db.set(__name__, "unloaded_modules", [])
         self._db.set(__name__, "chosen_preset", "none")
-
-    async def _add_repo(self, url: str, git_api: str) -> bool:
-        """Load every module of the repo and remember it"""
-        if not await self.load_repo(git_api):
-            return False
-
-        repos = set(self._db.get(__name__, "loaded_repositories", []))
-        self._db.set(__name__, "loaded_repositories", list(repos | {url}))
-        return True
-
-    def _remove_repo(self, url: str) -> bool:
-        """Forget the repo. `False` if it wasn't loaded"""
-        repos = set(self._db.get(__name__, "loaded_repositories", []))
-        if url not in repos:
-            return False
-
-        self._db.set(__name__, "loaded_repositories", list(repos - {url}))
-        return True
 
     def __init__(self):
         super().__init__()
@@ -553,9 +447,14 @@ class LoaderMod(loader.Module):
         if preset is None or preset == "none":
             preset = "minimal"
 
-        r = await http_get(self.config["MODULES_REPO"] + "/" + preset + ".txt")
+        r = await http_get(self._repo_url(preset + ".txt"))
         r.raise_for_status()
         return set(filter(lambda x: x, r.text.split("\n")))
+
+    def _repo_url(self, file: str) -> str:
+        """URL of a file in the module repo, with or without "/" at the end of
+        `MODULES_REPO`"""
+        return self.config["MODULES_REPO"].rstrip("/") + "/" + file
 
     async def install(self, source: str, message=None) -> bool:
         """Install module by name from modules repo or by url and remember it,
@@ -574,15 +473,8 @@ class LoaderMod(loader.Module):
 
     def unload(self, name: str) -> bool:
         """Unload module by name or class name and don't load it after restart"""
-        before = list(self.allmodules.modules)
-        worked = self.allmodules.unload_module(
-            name.capitalize()
-        ) + self.allmodules.unload_module(name)
-
-        # Buttons of its forms would call code of the unloaded module
-        removed = [mod for mod in before if mod not in self.allmodules.modules]
-        if removed:
-            self.inline.unload_forms_of(removed)
+        # Inline forms of the module are dropped there too
+        worked = self.allmodules.unload_module(name)
 
         without_prefix = []
 
@@ -590,9 +482,11 @@ class LoaderMod(loader.Module):
             if not mod.startswith("friendly-telegram.modules.") or not mod:
                 raise Exception("Assertion error")
 
-            without_prefix += [
-                unescape_percent(mod[len("friendly-telegram.modules.") :])
-            ]
+            mod = mod[len("friendly-telegram.modules.") :]
+            if mod.startswith("__extmod_"):
+                continue  # `.loadmod` of a file: a new name every time, nothing to skip on start
+
+            without_prefix += [unescape_percent(mod)]
 
         it = set(self._db.get(__name__, "loaded_modules", [])).difference(
             without_prefix
@@ -608,13 +502,13 @@ class LoaderMod(loader.Module):
             if urllib.parse.urlparse(module_name).netloc:
                 url = module_name
             else:
-                url = self.config["MODULES_REPO"] + module_name + ".py"
+                url = self._repo_url(module_name + ".py")
 
             r = await http_get(url)
 
             if r.status_code == 404 and not urllib.parse.urlparse(module_name).netloc:
                 # A module of several files is a zip archive in the repo
-                url = self.config["MODULES_REPO"] + module_name + ".zip"
+                url = self._repo_url(module_name + ".zip")
                 r = await http_get(url)
 
             if r.status_code == 404:
@@ -756,9 +650,11 @@ class LoaderMod(loader.Module):
         if re.search(r"# ?scope: ?geektg_min", doc):
             ver = re.search(
                 r"# ?scope: ?geektg_min ([0-9]+\.[0-9]+\.[0-9]+)", doc
-            ).group(1)
-            ver_ = tuple(map(int, ver.split(".")))
-            if main.__version__ < ver_:
+            )
+            if ver is None:
+                # Can't be checked: the module is loaded as if there was no scope
+                logger.warning("Ignoring `# scope: geektg_min` without a version like 3.4.0")
+            elif main.__version__ < tuple(map(int, (ver := ver.group(1)).split("."))):
                 if isinstance(message, Message):
                     await utils.answer(
                         message, self.strings("version_incompatible").format(ver)
@@ -862,20 +758,29 @@ class LoaderMod(loader.Module):
             version = ""
 
         try:
-            try:
-                self.allmodules.send_config_one(instance, self._db, self.babel)
-                await self.allmodules.send_ready_one(
-                    instance, self._client, self._db, self.allclients
-                )
-            except loader.LoadError as e:
+            self.allmodules.send_config_one(instance, self._db, self.babel)
+            started = await self.allmodules.send_ready_one(
+                instance, self._client, self._db, self.allclients
+            )
+        except Exception as e:
+            # The module is half-started: nothing of it may stay registered
+            self.allmodules.remove_instance(instance)
+
+            if isinstance(e, loader.LoadError):
                 if message:
                     await utils.answer(message, f"🚫 <b>{utils.escape_html(str(e))}</b>")
                 return
-        except Exception as e:
+
             logger.exception(f"Module threw because {e}")
 
             if message is not None:
                 await utils.answer(message, self.strings("load_failed", message))
+
+            return False
+
+        if not started:
+            if message is not None:
+                await utils.answer(message, self.strings("unloaded_itself", message))
 
             return False
 
@@ -952,66 +857,6 @@ class LoaderMod(loader.Module):
         return True
 
     @loader.owner
-    async def dlrepocmd(self, message: Message) -> None:
-        """Downloads and installs all modules from repo"""
-        args = utils.get_args(message)
-
-        if len(args) == 1:
-            repo_url = args[0]
-            git_api = get_git_api(repo_url)
-
-            if git_api is None:
-                return await utils.answer(message, self.strings("url_invalid", message))
-
-            await utils.answer(message, self.strings("loading", message))
-
-            if await self._add_repo(repo_url, git_api):
-                await utils.answer(message, self.strings("repo_loaded", message))
-            else:
-                await utils.answer(message, self.strings("repo_not_loaded", message))
-        else:
-            await utils.answer(message, self.strings("args_incorrect", message))
-
-    @loader.owner
-    async def unloadrepocmd(self, message: Message) -> None:
-        """Removes loaded repository"""
-        args = utils.get_args(message)
-
-        if len(args) == 1:
-            if not self._remove_repo(args[0]):
-                return await utils.answer(
-                    message, self.strings("repo_not_unloaded", message)
-                )
-
-            await utils.answer(message, self.strings("repo_unloaded", message))
-        else:
-            await utils.answer(message, self.strings("args_incorrect", message))
-
-    async def load_repo(self, git_api):
-        try:
-            req = await http_get(git_api)
-
-            if req.status_code != 200:
-                return False
-
-            files = req.json()
-
-            if not isinstance(files, list):
-                return False
-
-            urls = [
-                f["download_url"]
-                for f in files
-                if f["name"].endswith((".py", ".zip")) and f["type"] == "file"
-            ]
-        except Exception:
-            logger.exception(f"Can't get the module list of {git_api}")
-            return False
-
-        await gather_logged(*[self.download_and_install(url) for url in urls])
-        return True
-
-    @loader.owner
     async def unloadmodcmd(self, message: Message) -> None:
         """Unload module by class name"""
         args = utils.get_args_raw(message)
@@ -1039,12 +884,6 @@ class LoaderMod(loader.Module):
         todo = await self._get_modules_to_load()
 
         await gather_logged(*[self.download_and_install(mod) for mod in todo])
-
-        repos = set(self._db.get(__name__, "loaded_repositories", []))
-
-        await gather_logged(
-            *[self.load_repo(git_api) for git_api in map(get_git_api, repos) if git_api]
-        )
 
     async def client_ready(self, client, db):
         self._db = db

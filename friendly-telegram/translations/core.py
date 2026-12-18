@@ -14,6 +14,8 @@
 #    You should have received a copy of the GNU Affero General Public License
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#    Modified by AtikD, 2026
+
 #    Friendly Telegram Userbot
 #    by GeekTG Team
 
@@ -30,10 +32,9 @@ MAGIC = "#ftgtrnsl1"
 
 
 class Translator:
-    def __init__(self, packs, languages, data_root):
+    def __init__(self, packs, languages):
         self._packs = packs
         self._languages = languages
-        self._data_root = data_root
 
     async def init(self, client):
         # Langpacks (`.addtrnsl`) are channels: the last message has the file

@@ -80,6 +80,9 @@ class UIError(Exception):
         self.params = params
 
 
+URL_SCHEMES = ("https", "http", "tg")
+
+
 def _widget(widget_type, **fields):
     return {"type": widget_type, **{k: v for k, v in fields.items() if v is not None}}
 
@@ -104,7 +107,13 @@ def row(label, value="", url=None, module=None, page=None):
     """Read-only `label: value` row. `url` makes it a link, `module` (class
     name, e.g. "HelpMod") opens that module in the panel, `page` is a path of
     the module's own site (`miniapp_public`), opened in place of the panel. An
-    empty or None value is shown as a dash"""
+    empty or None value is shown as a dash. `url` must be `https:`, `http:`
+    or `tg:`: a `javascript:` link would run on the panel"""
+    if url is not None and (
+        not isinstance(url, str) or ":" not in url or url.split(":", 1)[0].strip().lower() not in URL_SCHEMES
+    ):
+        raise ValueError(f"Link must start with https:, http: or tg:, not {url!r}")
+
     return _widget("row", label=str(label), value=_str(value), url=url, module=module, page=page)
 
 

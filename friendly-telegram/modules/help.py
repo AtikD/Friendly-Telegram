@@ -4,12 +4,15 @@
 
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 # meta pic: https://img.icons8.com/fluency/48/000000/chatbot.png
 
+import difflib
 import functools
 import inspect
+import re
 from .. import loader, utils, main
 from ..inline import handler_doc
 from ..miniapp import ui
@@ -20,40 +23,67 @@ from telethon.tl.types import Message
 
 logger = logging.getLogger(__name__)
 
+MAX_FOUND = 15  # commands in search results
+LONG_LIST = 10  # a longer list of modules is collapsed
+
+# "<args> - description", ".command <args>" and "description" are all in use
+ARGS = re.compile(r"^([<\[(].*?[>\])])(?:\s+[-–—]+\s+|\s*$)(.*)$")
+
 
 @loader.tds
 class HelpMod(loader.Module):
-    """Help module, made specifically for GeekTG with <3"""
+    """List of modules and commands"""
 
     strings = {
         "name": "Help",
-        "bad_module": "<b>🚫 <b>Module</b> <code>{}</code> <b>not found</b>",
-        "single_mod_header": "📼 <b>{}</b>:",
-        "single_cmd": "\n▫️ <code>{}{}</code> 👉🏻 ",
-        "undoc_cmd": "🦥 No docs",
-        "all_header": "👓 <b>{} mods available, {} hidden:</b>",
-        "mod_tmpl": "\n{} <code>{}</code>",
-        "first_cmd_tmpl": ": ( {}",
-        "cmd_tmpl": " | {}",
+        "not_found": "🚫 <b>Nothing found for</b> <code>{}</code>",
+        "maybe": "\n🔍 <b>Maybe you need:</b> {}",
+        "header": "📖 <b>Modules: {}, commands: {}</b>",
+        "hidden": "\n👀 Hidden: {}, show: <code>{}help -f</code>",
+        "hint": "\n<i>{}help [module, command or a word to search]</i>",
+        "installed": "🔮 <b>Installed</b>",
+        "core": "💻 <b>Built-in</b>",
+        "undoc": "No description",
+        "aliases": "Aliases: {}",
+        "of_module": "📖 <b>Module:</b> <code>{}</code>",
+        "found": "🔍 <b>Found for</b> <code>{}</code><b>: {}</b>",
+        "more": "\n\n<i>And {} more, make the search more exact</i>",
         "no_mod": "🚫 <b>Specify module to hide</b>",
-        "hidden_shown": "👓 <b>{} modules hidden, {} module shown:</b>\n{}\n{}",
-        "ihandler": "\n🎹 <code>{}</code> 👉🏻 ",
-        "undoc_ihandler": "🦥 No docs",
+        "hidden_now": "👀 <b>Hidden now:</b> {}",
+        "hidden_mod": "🙈 <b>Hidden:</b> {}",
+        "shown_mod": "👀 <b>Shown again:</b> {}",
         "joined": "👩‍💼 <b>Joined the</b> <a href='https://t.me/GeekTGChat'>support chat</a>",
-        "partial_access": "<i>You have permissions to execute only these commands</i>",
+        "partial_access": "\n<i>Only the commands available to you are listed</i>",
         "p_shown": "Shown in .help",
         "p_shown_note": "A hidden module still works, it is only left out of the list, like .helphide",
     }
 
     strings_ru = {
-        "bad_module": "<b>🚫 <b>Модуль</b> <code>{}</code> <b>не найден</b>",
-        "undoc_cmd": "🦥 Нет описания",
-        "all_header": "👓 <b>Доступно модулей: {}, скрыто: {}</b>",
+        "_cls_doc": "Список модулей и команд",
+        "_cmd_doc_help": (
+            "[модуль, команда или слово для поиска] - Показать справку\n"
+            "-f - вместе со скрытыми модулями"
+        ),
+        "_cmd_doc_helphide": "<модули> - Скрыть модули из списка или вернуть их\nНесколько модулей - через пробел",
+        "_cmd_doc_support": "Вступить в чат поддержки GeekTG",
+        "not_found": "🚫 <b>Ничего не найдено:</b> <code>{}</code>",
+        "maybe": "\n🔍 <b>Возможно, вы искали:</b> {}",
+        "header": "📖 <b>Модулей: {}, команд: {}</b>",
+        "hidden": "\n👀 Скрыто: {}, показать: <code>{}help -f</code>",
+        "hint": "\n<i>{}help [модуль, команда или слово для поиска]</i>",
+        "installed": "🔮 <b>Установленные</b>",
+        "core": "💻 <b>Встроенные</b>",
+        "undoc": "Нет описания",
+        "aliases": "Алиасы: {}",
+        "of_module": "📖 <b>Модуль:</b> <code>{}</code>",
+        "found": "🔍 <b>Найдено по запросу</b> <code>{}</code><b>: {}</b>",
+        "more": "\n\n<i>И ещё {}, уточните запрос</i>",
         "no_mod": "🚫 <b>Укажите модуль, который нужно скрыть</b>",
-        "hidden_shown": "👓 <b>Скрыто модулей: {}, показано: {}</b>\n{}\n{}",
-        "undoc_ihandler": "🦥 Нет описания",
+        "hidden_now": "👀 <b>Сейчас скрыты:</b> {}",
+        "hidden_mod": "🙈 <b>Скрыто:</b> {}",
+        "shown_mod": "👀 <b>Снова видно:</b> {}",
         "joined": "👩‍💼 <b>Вступил в</b> <a href='https://t.me/GeekTGChat'>чат поддержки</a>",
-        "partial_access": "<i>Вам доступны только эти команды</i>",
+        "partial_access": "\n<i>Показаны только доступные вам команды</i>",
         "p_shown": "Показывать в .help",
         "p_shown_note": "Скрытый модуль продолжает работать, его просто нет в списке, как в .helphide",
     }
@@ -90,236 +120,248 @@ class HelpMod(loader.Module):
             hidden.append(name)
         self.set("hide", hidden)
 
-    def __init__(self):
-        self.config = loader.ModuleConfig(
-            "core_emoji",
-            "▪️",
-            lambda: "Core module bullet",
-            "geek_emoji",
-            "🕶",
-            lambda: "Geek-only module bullet",
-            "plain_emoji",
-            "▫️",
-            lambda: "Plain module bullet",
-        )
-
     def get(self, *args) -> dict:
         return self._db.get(self.strings["name"], *args)
 
     def set(self, *args) -> None:
         return self._db.set(self.strings["name"], *args)
 
-    async def helphidecmd(self, message: Message) -> None:
-        """<module or modules> - Hide module(-s) from help
-        *Split modules by spaces"""
-        modules = utils.get_args(message)
-        if not modules:
-            await utils.answer(message, self.strings("no_mod"))
-            return
+    # ------------------------------------------------------------------- data
 
-        mods = [
-            i.strings["name"]
-            for i in self.allmodules.modules
-            if hasattr(i, "strings") and "name" in i.strings
-        ]
+    @staticmethod
+    def _name(mod) -> str:
+        try:
+            return str(mod.strings["name"])
+        except (AttributeError, KeyError, TypeError):
+            return str(getattr(mod, "name", mod.__class__.__name__))
 
-        modules = list(filter(lambda module: module in mods, modules))
-        currently_hidden = self.get("hide", [])
-        hidden, shown = [], []
-        for module in modules:
-            if module in currently_hidden:
-                currently_hidden.remove(module)
-                shown += [module]
-            else:
-                currently_hidden += [module]
-                hidden += [module]
+    def _prefix(self) -> str:
+        return self._db.get(main.__name__, "command_prefix", False) or "."
 
-        self.set("hide", currently_hidden)
+    @staticmethod
+    def _translated(mod, key: str):
+        """The docstring in the current language: `__doc__` itself is set only
+        at the start and is shared by all accounts"""
+        try:
+            return mod.strings(key)
+        except Exception:  # no such key, or `strings` of an old module is a dict
+            return None
 
-        await utils.answer(
-            message,
-            self.strings("hidden_shown").format(
-                len(hidden),
-                len(shown),
-                "\n".join([f"👁‍🗨 <i>{m}</i>" for m in hidden]),
-                "\n".join([f"👁 <i>{m}</i>" for m in shown]),
-            ),
-        )
+    def _doc(self, mod, command: str, func) -> tuple:
+        """(arguments, description) of a command"""
+        doc = self._translated(mod, f"_cmd_doc_{command}") or inspect.getdoc(func) or ""
+        first, _, rest = inspect.cleandoc(doc).partition("\n")
+        usage = re.match(rf"^\W?{re.escape(command)}\b\s*(.*)$", first, re.I)
+        if usage and first[:1] in (".", self._prefix()):
+            first = usage[1]
 
-    @loader.unrestricted
-    async def helpcmd(self, message: Message) -> None:
-        """[module] [-f] - Show help"""
-        args = utils.get_args_raw(message)
-        force = False
-        if "-f" in args:
-            args = args.replace(" -f", "").replace("-f", "")
-            force = True
+        args = ""
+        if match := ARGS.match(first):
+            # "[a] [b] - text": take all the arguments up to the dash
+            left, dash, right = first.partition(" - ")
+            args, first = (left, right) if dash else (match[1], match[2])
 
-        prefix = utils.escape_html(
-            (self._db.get(main.__name__, "command_prefix", False) or ".")
-        )
+        return args.strip(), f"{first}\n{rest}".strip()
 
-        if args:
-            module = None
-            for mod in self.allmodules.modules:
-                if mod.strings("name", message).lower() == args.lower():
-                    module = mod
-
-            if module is None:
-                args = args.lower()
-                args = args[1:] if args.startswith(prefix) else args
-                if args in self.allmodules.commands:
-                    module = self.allmodules.commands[args].__self__
-                else:
-                    await utils.answer(message, self.strings("bad_module").format(args))
-                    return
-
-            try:
-                name = module.strings("name")
-            except KeyError:
-                name = getattr(module, "name", "ERROR")
-
-            reply = self.strings("single_mod_header").format(utils.escape_html(name))
-            if module.__doc__:
-                reply += (
-                    "<i>\nℹ️ " + utils.escape_html(inspect.getdoc(module)) + "\n</i>"
-                )
-
-            commands = {
-                name: func
-                for name, func in module.commands.items()
-                if await self.allmodules.check_security(message, func)
-            }
-
-            if hasattr(module, "inline_handlers"):
-                for name, fun in module.inline_handlers.items():
-                    reply += self.strings("ihandler", message).format(
-                        f"@{self.inline.bot_username} {name}"
-                    )
-
-                    if fun.__doc__:
-                        reply += utils.escape_html(handler_doc(fun))
-                    else:
-                        reply += self.strings("undoc_ihandler", message)
-
-            for name, fun in commands.items():
-                reply += self.strings("single_cmd").format(prefix, name)
-                if fun.__doc__:
-                    reply += utils.escape_html(inspect.getdoc(fun))
-                else:
-                    reply += self.strings("undoc_cmd")
-
-            await utils.answer(message, reply)
-            return
-
-        count = 0
-        for i in self.allmodules.modules:
-            try:
-                if i.commands or i.inline_handlers:
-                    count += 1
-            except Exception:
-                pass
-
-        mods = [
-            i.strings["name"]
-            for i in self.allmodules.modules
-            if hasattr(i, "strings") and "name" in i.strings
-        ]
-
-        stored_hidden = self.get("hide", [])
-        hidden = [module for module in stored_hidden if module in mods]
-        if hidden != stored_hidden:
-            self.set("hide", hidden)
-
-        reply = self.strings("all_header").format(
-            count, len(hidden) if not force else 0
-        )
-        shown_warn = False
-
-        plain_ = []
-        core_ = []
-        inline_ = []
-
+    async def _available(self, message: Message) -> tuple:
+        """([(module, {command: func}, {inline handler: func})], is something
+        not available to the sender). Permissions are always respected"""
+        found, partial = [], False
+        # Without the bot (`--no-inline`, or it failed to start) inline
+        # handlers don't work: they are neither listed nor counted
+        inline_ready = getattr(getattr(self, "inline", None), "init_complete", False)
         for mod in self.allmodules.modules:
             if not hasattr(mod, "commands"):
                 logger.error(f"Module {mod.__class__.__name__} is not inited yet")
                 continue
 
-            if mod.strings["name"] in hidden and not force:
-                continue
-
-            tmp = ""
-
-            try:
-                name = mod.strings["name"]
-            except KeyError:
-                name = getattr(mod, "name", "ERROR")
-
-            inline = (
-                hasattr(mod, "callback_handlers")
-                and mod.callback_handlers
-                or hasattr(mod, "inline_handlers")
-                and mod.inline_handlers
-            )
-
-            core = mod.__origin__ == "<file>"
-
-            if core:
-                emoji = self.config["core_emoji"]
-            elif inline:
-                emoji = self.config["geek_emoji"]
-            else:
-                emoji = self.config["plain_emoji"]
-
-            tmp += self.strings("mod_tmpl").format(emoji, name)
-
-            first = True
-
-            commands = [
-                name
+            commands = {
+                name: func
                 for name, func in mod.commands.items()
-                if await self.allmodules.check_security(message, func) or force
-            ]
+                if await self.allmodules.check_security(message, func)
+            }
+            every = getattr(mod, "inline_handlers", {}) if inline_ready else {}
+            handlers = {
+                name: func
+                for name, func in every.items()
+                if self.inline.check_inline_security(func, message.sender_id)
+            }
+            partial = partial or len(commands) < len(mod.commands) or len(handlers) < len(every)
+            if commands or handlers:
+                found.append((mod, commands, handlers))
 
-            for cmd in commands:
-                if first:
-                    tmp += self.strings("first_cmd_tmpl").format(cmd)
-                    first = False
-                else:
-                    tmp += self.strings("cmd_tmpl").format(cmd)
+        found.sort(key=lambda item: self._name(item[0]).lower())
+        return found, partial
 
-            icommands = [
-                name
-                for name, func in mod.inline_handlers.items()
-                if self.inline.check_inline_security(func, message.sender_id) or force
-            ]
+    # ------------------------------------------------------------------ texts
 
-            for cmd in icommands:
-                if first:
-                    tmp += self.strings("first_cmd_tmpl").format(f"🎹 {cmd}")
-                    first = False
-                else:
-                    tmp += self.strings("cmd_tmpl").format(f"🎹 {cmd}")
+    def _command(self, mod, command: str, func, short: bool = False) -> str:
+        """Lines about one command"""
+        args, text = self._doc(mod, command, func)
+        if short:
+            text = text.split("\n")[0]
 
-            if commands or icommands:
-                tmp += " )"
-                if inline:
-                    inline_ += [tmp]
-                elif core:
-                    core_ += [tmp]
-                else:
-                    plain_ += [tmp]
-            elif not shown_warn and (mod.commands or mod.inline_handlers):
-                reply = self.strings("partial_access", message) + "\n" + reply
-                shown_warn = True
+        line = f"<code>{utils.escape_html(self._prefix() + command)}</code>"
+        if args:
+            line += f" {utils.escape_html(args)}"
+        line += f"\n<i>{utils.escape_html(text or self.strings('undoc'))}</i>"
 
-        plain_.sort(key=lambda x: x.split()[1])
-        core_.sort(key=lambda x: x.split()[1])
-        inline_.sort(key=lambda x: x.split()[1])
+        aliases = [a for a, target in self.allmodules.aliases.items() if target.lower() == command.lower()]
+        if aliases and not short:
+            names = ", ".join(self._prefix() + alias for alias in sorted(aliases))
+            line += "\n" + self.strings("aliases").format(utils.escape_html(names))
+        return line
 
-        await utils.answer(
-            message, f"{reply}\n{''.join(core_)}{''.join(plain_)}{''.join(inline_)}"
-        )
+    def _module(self, mod, commands: dict, handlers: dict) -> str:
+        """Everything about one module"""
+        icon = "💻" if getattr(mod, "__origin__", None) == "<file>" else "🔮"
+        blocks = [f"{icon} <b>{utils.escape_html(self._name(mod))}</b>"]
+        if doc := self._translated(mod, "_cls_doc") or inspect.getdoc(mod):
+            blocks[0] += f"\n{utils.escape_html(doc)}"
+
+        blocks += [self._command(mod, name, func) for name, func in commands.items()]
+        for name, func in handlers.items():
+            blocks.append(
+                f"🎹 <code>@{self.inline.bot_username} {utils.escape_html(name)}</code>\n"
+                f"<i>{utils.escape_html(handler_doc(func).strip() or self.strings('undoc'))}</i>"
+            )
+        return "\n\n".join(blocks)
+
+    def _group(self, title: str, items: list, collapsed: bool) -> str:
+        """A titled list of modules in a quote"""
+        lines = []
+        for mod, commands, handlers in items:
+            names = [*commands, *(f"🎹 {name}" for name in handlers)]
+            lines.append(
+                f"<b>{utils.escape_html(self._name(mod))}</b>: {utils.escape_html(', '.join(names))}"
+            )
+        tag = "blockquote expandable" if collapsed else "blockquote"
+        return f"\n\n{title}\n<{tag}>" + "\n".join(lines) + "</blockquote>"
+
+    def _overview(self, available: list, partial: bool, force: bool) -> str:
+        """The answer to `.help` without arguments"""
+        # The setting itself isn't cleaned up: modules may be not loaded yet
+        hide = [] if force else self.get("hide", [])
+        shown = [item for item in available if self._name(item[0]) not in hide]
+        prefix = utils.escape_html(self._prefix())
+
+        text = self.strings("header").format(len(shown), sum(len(item[1]) for item in shown))
+        if len(shown) < len(available):
+            text += self.strings("hidden").format(len(available) - len(shown), prefix)
+        if partial:
+            text += self.strings("partial_access")
+        text += self.strings("hint").format(prefix)
+
+        core = [item for item in shown if getattr(item[0], "__origin__", None) == "<file>"]
+        installed = [item for item in shown if item not in core]
+        if installed:
+            text += self._group(self.strings("installed"), installed, len(installed) > LONG_LIST)
+        if core:
+            text += self._group(self.strings("core"), core, bool(installed) or len(core) > LONG_LIST)
+        return text
+
+    def _search(self, query: str, available: list) -> str:
+        """Commands with the query in the name, description or module name"""
+        needle = query.lower()
+        by_name, by_text = [], []
+        for mod, commands, _ in available:
+            about = f"{self._name(mod)} {self._translated(mod, '_cls_doc') or inspect.getdoc(mod) or ''}"
+            for name, func in commands.items():
+                if needle in name.lower():
+                    by_name.append((mod, name, func))
+                elif needle in " ".join((about, *self._doc(mod, name, func))).lower():
+                    by_text.append((mod, name, func))
+
+        query = utils.escape_html(query)
+        if found := by_name + by_text:
+            text = self.strings("found").format(query, len(found))
+            for item in found[:MAX_FOUND]:
+                text += "\n\n" + self._command(*item, short=True)
+            if len(found) > MAX_FOUND:
+                text += self.strings("more").format(len(found) - MAX_FOUND)
+            return text
+
+        names = {}
+        for mod, commands, _ in available:
+            names[self._name(mod).lower()] = self._name(mod)
+            names.update({name.lower(): self._prefix() + name for name in commands})
+        text = self.strings("not_found").format(query)
+        if close := difflib.get_close_matches(needle, names, n=3):
+            text += self.strings("maybe").format(
+                ", ".join(f"<code>{utils.escape_html(names[name])}</code>" for name in close)
+            )
+        return text
+
+    # --------------------------------------------------------------- commands
+
+    async def helphidecmd(self, message: Message) -> None:
+        """<modules> - Hide modules from the list or show them again
+        Split modules by spaces"""
+
+        def listed(names):
+            return ", ".join(f"<code>{utils.escape_html(name)}</code>" for name in names)
+
+        current = list(self.get("hide", []))
+        args = utils.get_args(message)
+        if not args:
+            text = self.strings("no_mod")
+            if current:
+                text += "\n" + self.strings("hidden_now").format(listed(current))
+            await utils.answer(message, text)
+            return
+
+        known = {self._name(mod).lower(): self._name(mod) for mod in self.allmodules.modules}
+        hidden, shown, unknown = [], [], []
+        for arg in dict.fromkeys(arg.lower() for arg in args):
+            if not (name := known.get(arg)):
+                unknown.append(arg)
+            elif name in current:
+                current.remove(name)
+                shown.append(name)
+            else:
+                current.append(name)
+                hidden.append(name)
+
+        if hidden or shown:
+            self.set("hide", current)
+
+        lines = []
+        if hidden:
+            lines.append(self.strings("hidden_mod").format(listed(hidden)))
+        if shown:
+            lines.append(self.strings("shown_mod").format(listed(shown)))
+        if unknown:
+            lines.append(self.strings("not_found").format(utils.escape_html(", ".join(unknown))))
+        await utils.answer(message, "\n".join(lines))
+
+    @loader.unrestricted
+    async def helpcmd(self, message: Message) -> None:
+        """[module, command or a word to search] - Show help
+        -f - with hidden modules"""
+        words = utils.get_args_raw(message).split()
+        force = "-f" in words
+        query = " ".join(word for word in words if word != "-f")
+        available, partial = await self._available(message)
+
+        if not query:
+            await utils.answer(message, self._overview(available, partial, force))
+            return
+
+        for item in available:
+            if query.lower() in (self._name(item[0]).lower(), item[0].__class__.__name__.lower()):
+                await utils.answer(message, self._module(*item))
+                return
+
+        command = query.removeprefix(self._prefix()).lower()
+        command = self.allmodules.aliases.get(command, command).lower()
+        for mod, commands, _ in available:
+            for name, func in commands.items():
+                if name.lower() == command:
+                    of_module = self.strings("of_module").format(utils.escape_html(self._name(mod)))
+                    await utils.answer(message, f"{self._command(mod, name, func)}\n\n{of_module}")
+                    return
+
+        await utils.answer(message, self._search(query, available))
 
     async def supportcmd(self, message):
         """Joins the support GeekTG chat"""

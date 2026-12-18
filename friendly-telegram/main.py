@@ -15,11 +15,11 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import argparse
 import asyncio
 import collections
-import importlib
 import json
 import logging
 import os
@@ -45,6 +45,7 @@ from . import log, utils, loader
 from .database import backend, frontend
 from .dispatcher import CommandDispatcher
 from .miniapp import MiniApp
+from .premium_emoji import HTMLParser
 from .translations.core import Translator
 
 __version__ = (3, 4, 0)
@@ -62,32 +63,52 @@ def run_config(db, data_root, phone=None, modules=None):
     return configurator.run(db, data_root, phone, phone is None, modules)
 
 
-def get_config_key(key):
-    """Parse and return key from config"""
+def _read_config() -> dict:
+    """`config.json` as a dict. A missing or broken file is `{}`: it holds
+    only process-level settings, and a broken one mustn't stop every start"""
     try:
         with open(CONFIG_PATH, "r") as f:
-            config = json.loads(f.read())
-
-        return config.get(key, False)
+            config = json.load(f)
     except FileNotFoundError:
-        return False
+        return {}
+    except (ValueError, OSError) as e:
+        logging.warning(f"{CONFIG_PATH} is unreadable ({e}), using defaults")
+        return {}
+
+    if not isinstance(config, dict):
+        logging.warning(f"{CONFIG_PATH} is not a JSON object, using defaults")
+        return {}
+
+    return config
+
+
+def get_config_key(key):
+    """Parse and return key from config"""
+    return _read_config().get(key, False)
 
 
 def save_config_key(key, value):
-    try:
-        with open(CONFIG_PATH, "r") as f:
-            config = json.loads(f.read())
-    except FileNotFoundError:
-        # It will be created now
-        config = {}
-
+    config = _read_config()
     if key in config and config[key] == value:
         return True  # Don't rewrite the file for nothing
 
     config[key] = value
 
-    with open(CONFIG_PATH, "w") as f:
-        f.write(json.dumps(config))
+    # Atomically: a crash in the middle must not leave a broken file
+    tmp = f"{CONFIG_PATH}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(config, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, CONFIG_PATH)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
     return True
 
@@ -169,12 +190,19 @@ def parse_arguments():
         help="Disable `force_insecure` warning",
     )
     arguments = parser.parse_args()
-    logging.debug(arguments)
+    # Sessions (`--token`) give full access to the account and logs can be
+    # read with `.logs`, so secrets never get there
+    logging.debug(
+        {
+            k: "<hidden>" if k in ("tokens", "proxy_secret") and v else v
+            for k, v in vars(arguments).items()
+        }
+    )
     return arguments
 
 
 def get_phones(arguments):
-    """Get phones from the --token, --phone, and environment"""
+    """Get phones from the session files, --phone and --token"""
     phones = {
         phone.split(":", maxsplit=1)[0]: phone
         for phone in map(
@@ -329,7 +357,6 @@ def main():  # noqa: C901
             need_login("API ID and hash are not set")
 
         run_config({}, arguments.data_root)
-        importlib.invalidate_caches()
         api_token = get_api_token(arguments)
 
     if authtoken:
@@ -452,29 +479,97 @@ def main():  # noqa: C901
         loop.run_until_complete(panel.stop())
 
 
-def _commits_behind_origin():
-    """`git log --oneline` of commits in the last fetched origin/master,
-    which the running build doesn't have"""
-    import git
+def upstream_ref(repo) -> str:
+    """The branch `.update` pulls: the tracking branch of the current one,
+    else `origin/<branch>` (`origin/HEAD` on a detached HEAD)"""
+    try:
+        branch = repo.active_branch
+    except TypeError:  # detached HEAD
+        return "origin/HEAD"
 
-    return git.Repo(BASE_DIR).git.log(["HEAD..origin/master", "--oneline"])
+    tracking = branch.tracking_branch()
+    return tracking.name if tracking is not None else f"origin/{branch.name}"
+
+
+def commits_behind(repo=None) -> list:
+    """Commits of the last fetched upstream (`upstream_ref`), which the
+    running build doesn't have, newest first. Blocking: run it off the
+    event loop. Doesn't fetch"""
+    if repo is None:
+        import git
+
+        repo = git.Repo(BASE_DIR)
+
+    return list(repo.iter_commits(f"HEAD..{upstream_ref(repo)}"))
+
+
+async def _print_banner(client):
+    """Logo, build and version in the console"""
+    build = utils.get_git_info()[0]
+    # `git log` is a subprocess: don't block the event loop with it
+    try:
+        diff = await utils.run_sync(commits_behind)
+    except Exception:  # not a git clone, no fetched upstream
+        diff = []
+    platform = utils.get_platform_name()
+    version = utils.get_version_raw()
+    user_id = (await client.get_me(True)).user_id
+    p = log.paint
+
+    upd = (
+        p("Update required", log.BOLD, log.RED)
+        if diff
+        else p("Up-to-date", log.GREEN)
+    )
+
+    flame = [
+        ("                                      )", log.YELLOW),
+        ("                   (               ( /(", log.YELLOW),
+        ("                   ) )   (   (    )())", log.YELLOW),
+        ("                  (()/(   )  ) |((_)", log.RED),
+        ("                   /((_)_((_)((_)|_((_)", log.RED),
+    ]
+    letters = [
+        "                  (_)/ __| __| __| |/ /",
+        "                    | (_ | _|| _|  ' <",
+        "                      ___|___|___|_|_\\",
+    ]
+    dot = p("•", log.MAGENTA)
+
+    print(
+        "\n".join(
+            [""]
+            + [p(line, log.BOLD, color) for line, color in flame]
+            + [p(line, log.BOLD, log.CYAN) for line in letters]
+            + [
+                "",
+                f"                     {dot} Build: {p(build[:7], log.BOLD)}",
+                f"                     {dot} Version: {p(version, log.BOLD)}",
+                f"                     {dot} {upd}",
+                f"                     {dot} Platform: {p(platform, log.BOLD)}",
+                "                     "
+                + p(f"- Started for {user_id} -", log.BOLD, log.CYAN),
+            ]
+        )
+    )
+
+    logging.info(f"=== BUILD: {build} ===")
+    logging.info(f"=== VERSION: {version} ===")
+    logging.info(f"=== PLATFORM: {platform} ===")
 
 
 async def amain_wrapper(client, *args, **kwargs):
-    """
-    Wrapper around amain so we don't have to
-    manually clear all locals on soft restart
-    """
+    """Keep the client connected while `amain` runs"""
     async with client:
-        first = True
-        while await amain(first, client, *args, **kwargs):
-            first = False
+        await amain(client, *args, **kwargs)
 
 
-async def amain(first, client, allclients, panel, arguments):
+async def amain(client, allclients, panel, arguments):
     """Entrypoint for async init, run once for each user"""
     setup = arguments.setup
-    client.parse_mode = "HTML"
+    parser = HTMLParser()
+    client.parse_mode = parser
+    parser.start(client)
     # Already started: `main()` and `async with client` in `amain_wrapper`
 
     handlers = logging.getLogger().handlers
@@ -490,7 +585,7 @@ async def amain(first, client, allclients, panel, arguments):
             pdb = {}
 
         modules = loader.Modules(arguments.use_inline)
-        babelfish = Translator([], [], arguments.data_root)
+        babelfish = Translator([], [])
         await babelfish.init(client)
         modules.register_all()
         fdb = frontend.Database(db, True)
@@ -518,11 +613,9 @@ async def amain(first, client, allclients, panel, arguments):
         except MessageNotModifiedError:
             pass
 
-        return False
+        return
 
-    db = frontend.Database(
-        db
-    )
+    db = frontend.Database(db)
     await db.init()
 
     logging.debug("got db")
@@ -530,12 +623,9 @@ async def amain(first, client, allclients, panel, arguments):
     for handler in handlers:
         handler.setLevel(db.get(__name__, "loglevel", logging.WARNING))
 
-    to_load = None
-
     babelfish = Translator(
         db.get(__name__, "langpacks", []),
         db.get(__name__, "language", ["en"]),
-        arguments.data_root,
     )
 
     await babelfish.init(client)
@@ -558,7 +648,7 @@ async def amain(first, client, allclients, panel, arguments):
     client.add_event_handler(dispatcher.handle_incoming, events.ChatAction)
     client.add_event_handler(dispatcher.handle_deleted, events.MessageDeleted())
 
-    modules.register_all(to_load)
+    modules.register_all()
 
     modules.send_config(db, babelfish)
 
@@ -570,64 +660,10 @@ async def amain(first, client, allclients, panel, arguments):
         except Exception:
             logging.exception("Can't register account in mini app")
 
-    if first:
-        try:
-            build = utils.get_git_info()[0]
-            # `git log` is a subprocess: don't block the event loop with it
-            diff = await utils.run_sync(_commits_behind_origin)
-            _platform = utils.get_platform_name()
-            p = log.paint
-
-            upd = (
-                p("Update required", log.BOLD, log.RED)
-                if diff
-                else p("Up-to-date", log.GREEN)
-            )
-
-            flame = [
-                ("                                      )", log.YELLOW),
-                ("                   (               ( /(", log.YELLOW),
-                ("                   ) )   (   (    )())", log.YELLOW),
-                ("                  (()/(   )  ) |((_)", log.RED),
-                ("                   /((_)_((_)((_)|_((_)", log.RED),
-            ]
-            letters = [
-                "                  (_)/ __| __| __| |/ /",
-                "                    | (_ | _|| _|  ' <",
-                "                      ___|___|___|_|_\\",
-            ]
-            dot = p("•", log.MAGENTA)
-            version = ".".join(list(map(str, list(__version__))))
-            user_id = (await client.get_me(True)).user_id
-
-            logo1 = "\n".join(
-                [""]
-                + [p(line, log.BOLD, color) for line, color in flame]
-                + [p(line, log.BOLD, log.CYAN) for line in letters]
-                + [
-                    "",
-                    f"                     {dot} Build: {p(build[:7], log.BOLD)}",
-                    f"                     {dot} Version: {p(version, log.BOLD)}",
-                    f"                     {dot} {upd}",
-                    f"                     {dot} Platform: {p(_platform, log.BOLD)}",
-                    "                     "
-                    + p(f"- Started for {user_id} -", log.BOLD, log.CYAN),
-                ]
-            )
-
-            print(logo1)
-
-            logging.info(f"=== BUILD: {build} ===")
-            logging.info(
-                f"=== VERSION: {'.'.join(list(map(str, list(__version__))))} ==="
-            )
-            logging.info(
-                f"=== PLATFORM: {utils.get_platform_name()} ==="
-            )
-        except Exception:
-            logging.exception(
-                "Badge error"
-            )  # This part is not so necessary, so if error occures, ignore it
+    try:
+        await _print_banner(client)
+    except Exception:
+        logging.exception("Badge error")  # only a decoration, go on without it
 
     await client.run_until_disconnected()
 
@@ -635,4 +671,3 @@ async def amain(first, client, allclients, panel, arguments):
     # reached only when client is by some reason disconnected
     # At this point we need to close database
     await db.close()
-    return False

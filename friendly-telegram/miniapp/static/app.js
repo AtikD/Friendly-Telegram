@@ -91,6 +91,7 @@ const I18N = {
     "module.no_commands": "This module has no commands.",
     "module.unload_confirm": ({ name }) => `Unload ${name}? It won't be loaded after restart.`,
     "module.unloaded": ({ name }) => `${name} unloaded`,
+    "module.unload_locked": "This module can't be unloaded here: without it the userbot couldn't restart, update or install modules.",
     "module.unsupported": ({ type }) => `Unsupported widget: ${type}`,
     "config.save": "Save",
     "config.reset": "Reset",
@@ -178,6 +179,7 @@ const I18N = {
     "module.no_commands": "У модуля нет команд.",
     "module.unload_confirm": ({ name }) => `Выгрузить ${name}? После перезапуска он не загрузится.`,
     "module.unloaded": ({ name }) => `${name} выгружен`,
+    "module.unload_locked": "Этот модуль нельзя выгрузить здесь: без него юзербот не сможет перезапуститься, обновиться и установить модули.",
     "module.unsupported": ({ type }) => `Неизвестный виджет: ${type}`,
     "config.save": "Сохранить",
     "config.reset": "Сбросить",
@@ -1048,7 +1050,9 @@ function renderModuleHead(m, mode) {
   $("#md-config").hidden = isMenu;
   $("#md-commands-title").hidden = isMenu;
   $("#md-commands").hidden = isMenu;
-  $("#md-actions").hidden = isMenu;
+  // Updater and Loader: the server refuses to unload them
+  $("#md-actions").hidden = isMenu || !!m.locked;
+  $("#md-unload-note").hidden = isMenu || !m.locked;
 
   const commands = $("#md-commands");
   commands.replaceChildren();
@@ -1075,6 +1079,27 @@ function renderModuleData(m, data) {
 }
 
 /* ---------------------------------------------------------------- module page */
+
+// Text typed but not saved in the page's fields, by widget id. An action
+// renders the whole page anew: without this it would wipe the other fields
+function pageDrafts() {
+  const drafts = new Map();
+  for (const box of $$("#md-page .option[data-wid]")) {
+    const draft = box.draft && box.draft();
+    if (draft && draft.value !== draft.server) drafts.set(box.dataset.wid, draft);
+  }
+  return drafts;
+}
+
+// Puts `drafts` back, except `skip` (the field just sent: its text is used)
+// and fields whose value was changed on the server meanwhile
+function restoreDrafts(drafts, skip) {
+  for (const box of $$("#md-page .option[data-wid]")) {
+    const draft = drafts.get(box.dataset.wid);
+    if (!draft || box.dataset.wid === skip || !box.draft || box.draft().server !== draft.server) continue;
+    box.restore(draft.value);
+  }
+}
 
 function renderPage(m, sections) {
   const nodes = [];
@@ -1105,11 +1130,25 @@ async function pageAction(m, widget, value, ready) {
   if (state.current !== m || state.mode !== "menu") return;
 
   if (state.moduleData) state.moduleData.page = data.sections;
+  const drafts = pageDrafts();
   renderPage(m, data.sections);
+  restoreDrafts(drafts, widget.id);
   const fresh = $$("#md-page [data-wid]").find((n) => n.dataset.wid === widget.id);
   flash(fresh);
   if (data.message) toast(data.message);
   else haptic.notify("success");
+}
+
+// Links of page rows: the server allows only these schemes too (`ui.row`),
+// a `javascript:` link would run on the panel's origin
+const URL_SCHEMES = ["https:", "http:", "tg:"];
+function safeUrl(url) {
+  if (!url) return false;
+  try {
+    return URL_SCHEMES.includes(new URL(url).protocol);
+  } catch {
+    return false; // relative or broken
+  }
 }
 
 let widgetSeq = 0;
@@ -1190,7 +1229,7 @@ function renderWidget(m, w) {
       "div",
       { class: "row" },
       el("span", { text: w.label }),
-      w.url
+      safeUrl(w.url)
         ? el("a", { href: w.url, target: "_blank", rel: "noopener", text: w.value || w.url })
         : el("span", { text: w.value || EMPTY_VALUE }) // unset, not a blank
     );
@@ -1299,6 +1338,12 @@ function renderWidget(m, w) {
     });
     if (!multiline) field.addEventListener("keydown", (e) => e.key === "Enter" && !save.disabled && submit());
     refresh();
+    // Kept over a re-render of the page, see pageDrafts
+    box.draft = () => ({ server: w.value, value: field.value });
+    box.restore = (value) => {
+      field.value = value;
+      field.dispatchEvent(new Event("input")); // the button state, the height of a textarea
+    };
     return box;
   }
 

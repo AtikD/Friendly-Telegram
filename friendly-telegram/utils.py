@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 """Utility functions to help modules do stuff"""
 
@@ -32,7 +33,9 @@ import sys
 
 import telethon
 from telethon.tl.custom.message import Message
+from telethon.tl.functions.account import UpdateNotifySettingsRequest
 from telethon.tl.types import (
+    InputPeerNotifySettings,
     PeerUser,
     PeerChat,
     PeerChannel,
@@ -158,6 +161,12 @@ def escape_html(text):
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def emoji(document_id, fallback):
+    """HTML of a premium emoji. `fallback` is the usual emoji, it is shown
+    if the account has no Telegram Premium"""
+    return f'<tg-emoji emoji-id="{int(document_id)}">{fallback}</tg-emoji>'
+
+
 def escape_quotes(text):
     """Escape quotes to html quotes"""
     return escape_html(text).replace('"', "&quot;")
@@ -280,8 +289,15 @@ async def answer(message, response, **kwargs):
     parse_mode = telethon.utils.sanitize_parse_mode(
         kwargs.pop("parse_mode", message.client.parse_mode)
     )
+    if parse_mode is telethon.extensions.html:
+        parse_mode = message.client.parse_mode  # HTML too, with premium emoji
 
     if isinstance(response, str) and not kwargs.pop("asfile", False):
+        # `| grep` of the dispatcher: lines are chosen in the HTML, before
+        # parsing, so the formatting stays
+        grep = getattr(message, "_grep", None)
+        if grep is not None:
+            response = grep(response)
         txt, ent = parse_mode.parse(response)
 
         if len(txt) >= 4096:
@@ -301,11 +317,10 @@ async def answer(message, response, **kwargs):
 
             return ret
 
-        ret = [
-            await (message.edit if edit else message.respond)(
-                txt, parse_mode=lambda t: (t, ent), **kwargs
-            )
-        ]
+        send = message.edit if edit else message.respond
+        # Already filtered by `| grep` above
+        send = getattr(send, "_grep_original", send)
+        ret = [await send(txt, parse_mode=lambda t: (t, ent), **kwargs)]
     elif isinstance(response, Message):
         if message.media is None and (
             response.media is None or isinstance(response.media, MessageMediaWebPage)
@@ -370,6 +385,19 @@ async def get_target(message, arg_no=0):
     else:
         if isinstance(ent, User):
             return ent.id
+
+
+async def mute(client, peer):
+    """Turn off notifications of a chat forever. A failure is only logged"""
+    try:
+        await client(
+            UpdateNotifySettingsRequest(
+                peer=peer,
+                settings=InputPeerNotifySettings(mute_until=2**31 - 1),
+            )
+        )
+    except Exception as e:
+        logging.warning(f"Can't mute {peer}: {e}")
 
 
 def merge(a, b):

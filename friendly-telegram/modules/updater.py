@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import asyncio
 import atexit
@@ -29,13 +30,17 @@ import git
 from git import Repo, GitCommandError
 from telethon.tl.types import Message
 
-from .. import loader, main, miniapp, utils
+from .. import loader, log, main, miniapp, utils
 from ..miniapp import ui
 
 logger = logging.getLogger(__name__)
 
 # Changes in these files require dependencies reinstallation
 DEPENDENCY_FILES = {"pyproject.toml", "uv.lock"}
+# Seconds for git network operations: a stalled connection mustn't hang
+# `.update` or the panel's check forever
+FETCH_TIMEOUT = 30
+PULL_TIMEOUT = 120
 
 
 @loader.tds
@@ -52,19 +57,18 @@ class UpdaterMod(loader.Module):
             "Please type</b>"
             "<code>.restart</code> <b>to restart the bot.</b>"
         ),
-        "already_updated": "✅ <b>Already up to date!</b>",
         "installing": "🔁 <b>Installing updates...</b>",
         "success": "✅ <b>Restart successful!</b>",
         "started": "🟢 <b>Userbot started</b>\nVersion <code>{}</code>",
         "restarted": "🔄 <b>Userbot restarted</b>\nVersion <code>{}</code>",
-        "origin_cfg_doc": "Git origin URL, for where to update from",
         "update_failed": (
             "🚫 <b>Update failed: can't pull from git.</b>\n"
             "<code>{}</code>"
         ),
         "deps_failed": (
             "⚠️ <b>Code is updated, but dependencies were not installed.</b>\n"
-            "Run <code>uv sync</code> in the userbot directory, then restart it."
+            "Run <code>uv sync --frozen --inexact --no-dev --extra speedups</code> "
+            "in the userbot directory, then restart it."
         ),
         "p_title": "Version",
         "p_version": "Version",
@@ -79,13 +83,31 @@ class UpdaterMod(loader.Module):
     }
 
     strings_ru = {
+        "_cls_doc": "Обновление и перезапуск",
+        "_cmd_doc_restart": "Перезапустить юзербота",
+        "_cmd_doc_download": "Скачать обновление без перезапуска",
+        "_cmd_doc_update": "Скачать обновление и перезапустить юзербота",
+        "_cmd_doc_source": "Ссылка на исходный код",
         "success": "✅ <b>Перезапуск выполнен!</b>",
         "started": "🟢 <b>Юзербот запущен</b>\nВерсия <code>{}</code>",
         "restarted": "🔄 <b>Юзербот перезапущен</b>\nВерсия <code>{}</code>",
         "restarting_caption": "🔄 <b>Перезапуск...</b>",
         "downloading": "🔄 <b>Загружаю обновления...</b>",
         "installing": "🔁 <b>Устанавливаю обновления...</b>",
-        "already_updated": "✅ <b>Обновлений нет!</b>",
+        "source": "ℹ️ <b>Исходный код</b> <a href='{}'>здесь</a>",
+        "downloaded": (
+            "✅ <b>Обновление скачано.\n"
+            "Для перезапуска отправьте</b> <code>.restart</code>"
+        ),
+        "update_failed": (
+            "🚫 <b>Не удалось обновиться: ошибка git pull.</b>\n"
+            "<code>{}</code>"
+        ),
+        "deps_failed": (
+            "⚠️ <b>Код обновлён, но зависимости не установились.</b>\n"
+            "Выполните <code>uv sync --frozen --inexact --no-dev --extra speedups</code> "
+            "в папке юзербота и перезапустите его."
+        ),
         "p_title": "Версия",
         "p_version": "Версия",
         "p_build": "Сборка",
@@ -114,7 +136,7 @@ class UpdaterMod(loader.Module):
         except Exception:
             branch = "?"
 
-        origin = self.config["GIT_ORIGIN_URL"]
+        origin = self._origin_url() or "?"
         return [
             ui.section(
                 ui.row(s("p_version"), utils.get_version_raw()),
@@ -130,8 +152,8 @@ class UpdaterMod(loader.Module):
     async def _p_check(self) -> str:
         def behind():
             repo = self._p_repo()
-            repo.remote("origin").fetch()
-            return len(list(repo.iter_commits(f"HEAD..origin/{repo.active_branch.name}")))
+            repo.remote("origin").fetch(kill_after_timeout=FETCH_TIMEOUT)
+            return len(main.commits_behind(repo))
 
         try:
             count = await utils.run_sync(behind)
@@ -140,12 +162,19 @@ class UpdaterMod(loader.Module):
 
         return self.strings("p_behind").format(count) if count else self.strings("p_latest")
 
-    def __init__(self):
-        self.config = loader.ModuleConfig(
-            "GIT_ORIGIN_URL",
-            utils.REPO_URL,
-            lambda m: self.strings("origin_cfg_doc", m),
-        )
+    def _origin_url(self) -> str:
+        """Url of the `origin` remote, which `.update` pulls from ("" if none)"""
+        try:
+            url = self._p_repo().remote("origin").url
+        except Exception:
+            return ""
+
+        # A token in `https://user:token@host/...` is not for the chat
+        scheme, sep, rest = url.partition("://")
+        host, slash, path = rest.partition("/")
+        if sep and "@" in host:
+            url = f"{scheme}://{host.rsplit('@', 1)[1]}{slash}{path}"
+        return url
 
     @loader.owner
     async def restartcmd(self, message: Message) -> None:
@@ -169,8 +198,9 @@ class UpdaterMod(loader.Module):
     async def restart_common(self, message: Message) -> None:
         await self.prerestart_common(message)
         atexit.register(functools.partial(restart, *sys.argv[1:]))
-        [handler] = logging.getLogger().handlers
-        handler.setLevel(logging.CRITICAL)
+        handler = log.get_memory_handler()
+        if handler is not None:
+            handler.setLevel(logging.CRITICAL)
         for client in self.allclients:
             # Terminate main loop of all running clients
             # Won't work if not all clients are ready
@@ -182,7 +212,11 @@ class UpdaterMod(loader.Module):
     async def downloadcmd(self, message: Message) -> None:
         """Downloads userbot updates"""
         message = await utils.answer(message, self.strings("downloading", message))
-        await self.download_common()
+        # Now, not in the next `.update`: it won't see these changes anymore
+        if await self.download_common() and not await self.req_common():
+            await utils.answer(message, self.strings("deps_failed", message))
+            return
+
         await utils.answer(message, self.strings("downloaded", message))
 
     async def download_common(self) -> bool:
@@ -196,8 +230,8 @@ class UpdaterMod(loader.Module):
         except git.exc.InvalidGitRepositoryError:
             # Installed without git (e.g. from archive): turn it into a clone
             repo = Repo.init(root)
-            origin = repo.create_remote("origin", self.config["GIT_ORIGIN_URL"])
-            origin.fetch()
+            origin = repo.create_remote("origin", utils.REPO_URL)
+            origin.fetch(kill_after_timeout=PULL_TIMEOUT)
             repo.create_head("master", origin.refs.master)
             repo.heads.master.set_tracking_branch(origin.refs.master)
             repo.heads.master.checkout(True)
@@ -208,35 +242,40 @@ class UpdaterMod(loader.Module):
     @staticmethod
     async def req_common() -> bool:
         """Install dependencies from uv.lock into the environment of the
-        running interpreter. `--inexact` keeps packages, installed by
-        modules (`# requires: ...`). Returns `True` on success"""
+        running interpreter, like install.sh does. `--inexact` keeps packages,
+        installed by modules (`# requires: ...`). cryptg (`speedups`) may have
+        no wheel for the platform, so without it is the fallback. Returns
+        `True` on success"""
         logger.debug("Installing new requirements...")
         uv = utils.get_uv()
         if uv is None:
             logger.error(
                 "uv is not installed, so dependencies are not updated. "
-                "Install uv (https://docs.astral.sh/uv/) and run `uv sync`"
+                "Install uv (https://docs.astral.sh/uv/) and run "
+                "`uv sync --frozen --inexact --no-dev --extra speedups`"
             )
             return False
 
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *uv,
-                "sync",
-                "--frozen",
-                "--inexact",
-                cwd=os.path.dirname(utils.get_base_dir()),
-                env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix},
-            )
-            rc = await proc.wait()
-        except OSError:
-            logger.exception("Req install failed")
-            return False
+        base = ["sync", "--frozen", "--inexact", "--no-dev"]
+        for args in (base + ["--extra", "speedups"], base):
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *uv,
+                    *args,
+                    cwd=os.path.dirname(utils.get_base_dir()),
+                    env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix},
+                )
+                rc = await proc.wait()
+            except OSError:
+                logger.exception("Req install failed")
+                return False
 
-        if rc != 0:
-            logger.error(f"`uv sync` failed with code {rc}")
+            if rc == 0:
+                return True
 
-        return rc == 0
+            logger.error(f"`uv {' '.join(args)}` failed with code {rc}")
+
+        return False
 
     @loader.owner
     async def updatecmd(self, message: Message, hard: bool = False) -> None:
@@ -279,9 +318,12 @@ class UpdaterMod(loader.Module):
     @loader.unrestricted
     async def sourcecmd(self, message: Message) -> None:
         """Links the source code of this project"""
+        origin = self._origin_url()
+        if not origin.startswith("https://"):  # ssh url isn't a link
+            origin = utils.REPO_URL
         await utils.answer(
             message,
-            self.strings("source", message).format(self.config["GIT_ORIGIN_URL"]),
+            self.strings("source", message).format(utils.escape_html(origin)),
         )
 
     async def client_ready(self, client, db):
@@ -343,7 +385,7 @@ def pull_changed_deps(repo: Repo) -> bool:
     is `None` when an earlier fetch (update check) already moved the
     remote refs, so it can't be used here"""
     old = repo.head.commit
-    repo.remote("origin").pull()
+    repo.remote("origin").pull(kill_after_timeout=PULL_TIMEOUT)
     new = repo.head.commit
     return old != new and any(
         d.a_path in DEPENDENCY_FILES or d.b_path in DEPENDENCY_FILES

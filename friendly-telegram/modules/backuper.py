@@ -4,6 +4,7 @@
 
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 from .. import loader, utils
@@ -24,6 +25,7 @@ class BackuperMod(loader.Module):
         "name": "Backuper",
         "backup_caption": "☝️ <b>This is your database backup. Do not give it to anyone, it contains personal info.</b>",
         "reply_to_file": "🚫 <b>Reply to .{} file</b>",
+        "bad_file": "🚫 <b>This is not a .{} backup, nothing was changed</b>",
         "db_restored": "🔄 <b>Database updated, restarting...</b>",
         "modules_backup": "🗃 <b>Backup mods ({})</b>",
         "notes_backup": "🗃 <b>Backup notes ({})</b>",
@@ -39,8 +41,16 @@ class BackuperMod(loader.Module):
     }
 
     strings_ru = {
+        "_cls_doc": "Резервные копии базы, модулей и заметок",
+        "_cmd_doc_backupdb": "Сделать копию базы (придёт в личку)",
+        "_cmd_doc_restoredb": "<ответ на файл> - Восстановить базу из файла",
+        "_cmd_doc_backupmods": "Сделать копию списка модулей",
+        "_cmd_doc_restoremods": "<ответ на файл> - Восстановить модули из копии",
+        "_cmd_doc_backupnotes": "Сделать копию заметок",
+        "_cmd_doc_restorenotes": "<ответ на файл> - Восстановить заметки из копии",
         "backup_caption": "☝️ <b>Это резервная копия базы. Никому её не отдавайте, в ней личные данные.</b>",
         "reply_to_file": "🚫 <b>Ответьте на файл .{}</b>",
+        "bad_file": "🚫 <b>Это не копия .{}, ничего не изменено</b>",
         "db_restored": "🔄 <b>База обновлена, перезапускаюсь...</b>",
         "mods_restored": "✅ <b>Модули восстановлены, перезапускаюсь</b>",
         "notes_restored": "✅ <b>Заметки восстановлены</b>",
@@ -84,13 +94,23 @@ class BackuperMod(loader.Module):
 
     async def _p_backup_mods(self, chat="me") -> str:
         loaded = self._db.get("friendly-telegram.modules.loader", "loaded_modules", [])
+        # Unloaded core modules: a restore must not load them back
+        unloaded = self._db.get("friendly-telegram.modules.loader", "unloaded_modules", [])
         return await self._p_send(
-            {"loaded": loaded, "unloaded": []}, "mods", self.strings("modules_backup").format(len(loaded)), chat
+            {"loaded": list(loaded), "unloaded": list(unloaded)}, "mods", self.strings("modules_backup").format(len(loaded)), chat
         )
 
     async def _p_backup_notes(self, chat="me") -> str:
         notes = self._db.get("friendly-telegram.modules.notes", "notes", [])
         return await self._p_send(notes, "notes", self.strings("notes_backup").format(len(notes)), chat)
+
+    @staticmethod
+    async def _read_backup(reply):
+        """Parsed JSON of the backup file, `None` if it isn't JSON"""
+        try:
+            return json.loads((await reply.client.download_file(reply.media)).decode("utf-8"))
+        except ValueError:  # Not JSON or not UTF-8
+            return None
 
     async def client_ready(self, client, db):
         self._db = db
@@ -116,10 +136,19 @@ class BackuperMod(loader.Module):
             await message.delete()
             return
 
-        file = await message.client.download_file(reply.media)
-        decoded_text = json.loads(file.decode("utf-8"))
+        data = await self._read_backup(reply)
+        # A database is a dict of owners, each a dict of keys. Anything else
+        # (notes or mods backup, broken file) must not replace it
+        if (
+            not isinstance(data, dict)
+            or not data
+            or not all(isinstance(v, dict) for v in data.values())
+        ):
+            await utils.answer(message, self.strings("bad_file", message).format("db"))
+            return
+
         self._db.clear()
-        self._db.update(**decoded_text)
+        self._db.update(**data)
         self._db.save()
         await utils.answer(message, self.strings("db_restored", message))
         await self.allmodules.commands["restart"](await message.respond("_"))
@@ -142,15 +171,20 @@ class BackuperMod(loader.Module):
             await message.delete()
             return
 
-        file = await message.client.download_file(reply.media)
-        decoded_text = json.loads(file.decode("utf-8"))
+        data = await self._read_backup(reply)
+        if not isinstance(data, dict) or not all(
+            isinstance(data.get(key), list)
+            and all(isinstance(x, str) for x in data[key])
+            for key in ("loaded", "unloaded")
+        ):
+            await utils.answer(message, self.strings("bad_file", message).format("mods"))
+            return
+
         self._db.set(
-            "friendly-telegram.modules.loader", "loaded_modules", decoded_text["loaded"]
+            "friendly-telegram.modules.loader", "loaded_modules", data["loaded"]
         )
         self._db.set(
-            "friendly-telegram.modules.loader",
-            "unloaded_modules",
-            decoded_text["unloaded"],
+            "friendly-telegram.modules.loader", "unloaded_modules", data["unloaded"]
         )
         self._db.save()
         await utils.answer(message, self.strings("mods_restored", message))
@@ -172,8 +206,11 @@ class BackuperMod(loader.Module):
             await message.delete()
             return
 
-        file = await message.client.download_file(reply.media)
-        decoded_text = json.loads(file.decode("utf-8"))
-        self._db.set("friendly-telegram.modules.notes", "notes", decoded_text)
+        data = await self._read_backup(reply)
+        if not isinstance(data, (dict, list)):  # What .backupnotes saves
+            await utils.answer(message, self.strings("bad_file", message).format("notes"))
+            return
+
+        self._db.set("friendly-telegram.modules.notes", "notes", data)
         self._db.save()
         await utils.answer(message, self.strings("notes_restored", message))

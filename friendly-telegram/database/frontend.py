@@ -14,6 +14,8 @@
 #    You should have received a copy of the GNU Affero General Public License
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+#    Modified by AtikD, 2026
+
 import asyncio
 import json
 import logging
@@ -105,6 +107,9 @@ class Database(dict):
             return default
 
     def set(self, owner, key, value):
+        # One value JSON can't store would make every later save fail, so it
+        # is refused here, where the module that passed it gets the error
+        json.dumps(value)
         super().setdefault(owner, {})[key] = value
         return self.save()
 

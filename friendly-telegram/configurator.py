@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 # flake8: noqa: T001
 
@@ -239,19 +240,6 @@ def logging_config():
         DB.setdefault(main.__name__, {})["loglevel"] = int(tag)
 
 
-def factory_reset_check():
-    """Make sure the user wants to factory reset"""
-    global DB
-    if (
-        DIALOG.yesno(
-            "Do you REALLY want to erase ALL userbot data stored in Telegram cloud?\n"
-            "Your existing Telegram chats will not be affected."
-        )
-        == DIALOG.OK
-    ):
-        DB = None
-
-
 def main_config(init, data_root):
     """Main menu"""
     if init:
@@ -260,7 +248,6 @@ def main_config(init, data_root):
         ("API Token and ID", "Configure API Token and ID"),
         ("Modules", "Modular configuration"),
         ("Logging", "Configure debug output"),
-        ("Factory reset", "Removes all userbot data stored in Telegram cloud"),
     ]
     code, tag = DIALOG.menu("Main Menu", choices=choices)
     if code != DIALOG.OK:
@@ -271,7 +258,4 @@ def main_config(init, data_root):
         api_config(data_root)
     if tag == "Logging":
         logging_config()
-    if tag == "Factory reset":
-        factory_reset_check()
-        return False
     return True

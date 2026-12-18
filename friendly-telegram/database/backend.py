@@ -71,7 +71,14 @@ class CloudBackend:
             is_base_saved = True
         except FileNotFoundError:
             data = "{}"
-        except (OSError, ValueError):
+        except OSError:
+            # Unreadable (e.g. owned by another user) is not corrupted: starting
+            # with an empty database would lose every setting, so stop instead
+            logger.critical(
+                f"Can't read database {self._db_path}, fix its owner and permissions"
+            )
+            raise
+        except ValueError:  # Invalid JSON or encoding
             # Never overwrite a broken database with an empty one silently:
             # keep it for manual recovery
             broken = f"{self._db_path}.broken-{int(time.time())}"

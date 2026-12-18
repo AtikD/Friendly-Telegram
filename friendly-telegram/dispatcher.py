@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import asyncio
 import collections
@@ -25,8 +26,10 @@ import traceback
 
 import telethon
 from telethon import types
+from telethon.extensions import html
 
 from . import utils, main, security, loader
+from .premium_emoji import core_replies
 
 
 def _decrement_ratelimit(delay, data, key, severity):
@@ -50,6 +53,25 @@ def _censor(message):
             pass
 
     return message
+
+
+def _grepped(method, process):
+    """`method` (`edit`/`reply`/`respond` of a message) that keeps only the
+    lines chosen by `| grep`. `process` filters HTML. `utils.answer` filters
+    before parsing and calls `_grep_original` itself"""
+
+    async def wrapper(text=None, *args, **kwargs):
+        if isinstance(text, str):
+            parse_mode = kwargs.pop("parse_mode", None)
+            if callable(parse_mode):
+                # Already parsed text: back to HTML, so formatting stays
+                text = html.unparse(*parse_mode(text))
+            # The client's parse mode: HTML, with premium emoji
+            text = process(text)
+        return await method(text, *args, **kwargs)
+
+    wrapper._grep_original = method
+    return wrapper
 
 
 class CommandDispatcher:
@@ -299,10 +321,6 @@ class CommandDispatcher:
                         grep = utils.escape_html(grep).strip() if grep else False
                         ungrep = utils.escape_html(ungrep).strip() if ungrep else False
 
-                        old_edit = message.edit
-                        old_reply = message.reply
-                        old_respond = message.respond
-
                         def process_text(text):
                             res = []
 
@@ -343,51 +361,36 @@ class CommandDispatcher:
 
                             return text
 
-                        async def my_edit(text, *args, **kwargs):
-                            text = process_text(text)
-                            kwargs["parse_mode"] = "HTML"
-                            return await old_edit(text, *args, **kwargs)
-
-                        async def my_reply(text, *args, **kwargs):
-                            text = process_text(text)
-                            kwargs["parse_mode"] = "HTML"
-                            return await old_reply(text, *args, **kwargs)
-
-                        async def my_respond(text, *args, **kwargs):
-                            text = process_text(text)
-                            kwargs["parse_mode"] = "HTML"
-                            return await old_respond(text, *args, **kwargs)
-
-                        message.edit = my_edit
-                        message.reply = my_reply
-                        message.respond = my_respond
+                        message._grep = process_text
+                        for name in ("edit", "reply", "respond"):
+                            setattr(
+                                message,
+                                name,
+                                _grepped(getattr(message, name), process_text),
+                            )
 
             try:
-                await func(message)
+                # `<file>`: shipped with the userbot, see `Modules.register_module`
+                with core_replies(getattr(func.__self__, "__origin__", None) == "<file>"):
+                    await func(message)
             except Exception:
                 logging.exception("Command failed")
-                if not self._db.get(main.__name__, "inlinelogs", True):
-                    try:
-                        txt = (
-                            f"<b>🚫 Command</b> <code>{prefix}{utils.escape_html(message.message)}</code><b> failed!</b>"
-                        )
-                        await (message.edit if message.out else message.reply)(txt)
-                    except Exception:
-                        pass
-                else:
-                    try:
-                        exc = traceback.format_exc()
-                        exc = "\n".join(
-                            exc.split("\n")[1:]
-                        )  # Remove `Traceback (most recent call last):`
-                        txt = f"<b>🚫 Command</b> <code>{prefix}{utils.escape_html(message.message)}</code><b> failed!</b>\n\n<b>⛑ Traceback:</b>\n<code>{exc}</code>"
-                        await (message.edit if message.out else message.reply)(txt)
-                    except Exception:
-                        pass
+                txt = f"<b>🚫 Command</b> <code>{prefix}{utils.escape_html(message.message)}</code><b> failed!</b>"
+                if self._db.get(main.__name__, "inlinelogs", True):
+                    # Without `Traceback (most recent call last):`
+                    exc = traceback.format_exc().partition("\n")[2]
+                    txt += f"\n\n<b>⛑ Traceback:</b>\n<code>{utils.escape_html(exc)}</code>"
+                send = message.edit if message.out else message.reply
+                try:
+                    # Not through `| grep`: the error must be seen
+                    await getattr(send, "_grep_original", send)(txt)
+                except Exception:
+                    pass
 
     async def handle_incoming(self, event):
         """Handle all incoming messages"""
-        logging.debug("Incoming message!")
+        # No log record for every message here and in `handle_deleted`: they
+        # push errors out of the log buffer
         message = _censor(getattr(event, "message", event))
         blacklist_chats = self._db.get(main.__name__, "blacklist_chats", [])
         whitelist_chats = self._db.get(main.__name__, "whitelist_chats", [])
@@ -458,7 +461,6 @@ class CommandDispatcher:
               deleted. Telegram doesn't send it for private chats and basic
               groups, so it is `None` there
         """
-        logging.debug("Messages deleted: %s", event.deleted_ids)
         chat_id = (
             telethon.utils.resolve_id(event.chat_id)[0]
             if event.chat_id is not None

@@ -4,6 +4,7 @@
 
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 # meta pic: https://img.icons8.com/pastel-glyph/344/sun-glasses--v2.png
@@ -78,6 +79,23 @@ class GeekSettingsMod(loader.Module):
     }
 
     strings_ru = {
+        "_cls_doc": "Дополнительные настройки юзербота",
+        "_cmd_doc_watchers": "Показать вотчеры",
+        "_cmd_doc_watcherbl": "<модуль> - Включить или выключить вотчер в этом чате",
+        "_cmd_doc_watcher": (
+            "<модуль> [-c] [-p] [-o] [-i] - Где работает вотчер модуля\n"
+            "-c - только в чатах\n"
+            "-p - только в личке\n"
+            "-o - только исходящие\n"
+            "-i - только входящие"
+        ),
+        "_cmd_doc_nonickuser": (
+            "<ответ> - Вкл/выкл: команды этого пользователя работают без @username, даже если NoNick выключен"
+        ),
+        "_cmd_doc_nonickcmd": (
+            "<команда> - Вкл/выкл: эта команда работает без @username, даже если NoNick выключен"
+        ),
+        "_cmd_doc_settings": "Открыть меню настроек",
         "watchers": "👀 <b>Вотчеры:</b>\n\n<b>{}</b>",
         "mod404": "🚫 <b>Вотчер {} не найден</b>",
         "disabled": "👀 <b>Вотчер {} теперь <u>выключен</u></b>",
@@ -195,27 +213,11 @@ class GeekSettingsMod(loader.Module):
         [-p - only in pm]
         [-o - only out]
         [-i - only incoming]"""
-        args = utils.get_args_raw(message)
+        words = utils.get_args_raw(message).split()
+        chats, pm, out, incoming = (flag in words for flag in ("-c", "-p", "-o", "-i"))
+        args = " ".join(word for word in words if word not in ("-c", "-p", "-o", "-i"))
         if not args:
             return await utils.answer(message, self.strings("args"))
-
-        chats, pm, out, incoming = False, False, False, False
-
-        if "-c" in args:
-            args = args.replace("-c", "").replace("  ", " ").strip()
-            chats = True
-
-        if "-p" in args:
-            args = args.replace("-p", "").replace("  ", " ").strip()
-            pm = True
-
-        if "-o" in args:
-            args = args.replace("-o", "").replace("  ", " ").strip()
-            out = True
-
-        if "-i" in args:
-            args = args.replace("-i", "").replace("  ", " ").strip()
-            incoming = True
 
         if chats and pm:
             pm = False

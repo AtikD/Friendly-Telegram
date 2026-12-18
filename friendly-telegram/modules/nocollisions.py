@@ -15,13 +15,14 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import asyncio
 import logging
 
 import telethon
 
-from .. import loader, main, utils
+from .. import loader, log, main, utils
 from ..miniapp import ui
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ class NoCollisionsMod(loader.Module):
     }
 
     strings_ru = {
+        "_cls_doc": "Следит, чтобы работал только один юзербот",
+        "_cmd_doc_cleanbots": "Остановить мешающие юзерботы",
         "killed": "<b>Все юзерботы остановлены</b>",
         "p_title": "Другие юзерботы на аккаунте",
         "p_text": (
@@ -100,8 +103,9 @@ class NoCollisionsMod(loader.Module):
             await asyncio.sleep(5)
             await utils.answer(message, self.strings("killed", message))
         except telethon.errors.rpcerrorlist.MessageNotModifiedError:
-            handler = logging.getLogger().handlers[0]
-            handler.setLevel(logging.CRITICAL)
+            handler = log.get_memory_handler()
+            if handler is not None:
+                handler.setLevel(logging.CRITICAL)
 
             for client in self.allclients:
                 # Terminate main loop of all running clients

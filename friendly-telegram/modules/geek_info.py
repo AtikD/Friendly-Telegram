@@ -4,6 +4,7 @@
 
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 # scope: inline
@@ -32,7 +33,10 @@ from ..inline import GeekInlineQuery, rand
 
 START_TIME = time.time()
 REFRESH_DATA = "geekinfo:start:refresh"
-GIT_TTL = 10 * 60  # seconds the version and update status of the card are cached
+# The update status is checked on GitHub when the card is asked for. Anyone can
+# ask (/start, @bot info), so a check this recent is reused
+GIT_MIN_INTERVAL = 30  # seconds
+GIT_TIMEOUT = 10  # seconds for `git fetch`
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +84,8 @@ class GeekInfoMod(loader.Module):
     }
 
     strings_ru = {
+        "_cls_doc": "Информация о юзерботе",
+        "_cmd_doc_info": "Отправить информацию о юзерботе",
         "_custom_msg_doc": "Своё сообщение, ключи: {owner}, {version}, {build}, {upd}, {platform}",
         "_custom_button_doc": "Свои кнопки.",
         "_photo_url_doc": "Своё фото для карточки.",
@@ -122,7 +128,8 @@ class GeekInfoMod(loader.Module):
 
     async def miniapp_page(self) -> list:
         # Telegram HTML as plain text: the panel shows modules' text as is
-        preview = html.unescape(re.sub(r"<[^>]+>", "", await self._fresh_message()))
+        # The page is drawn again on every action: no check on GitHub for it
+        preview = html.unescape(re.sub(r"<[^>]+>", "", await self._fresh_message(fetch=False)))
         return [
             ui.section(
                 ui.text(preview),
@@ -141,12 +148,6 @@ class GeekInfoMod(loader.Module):
             logger.debug("Can't send .info card with photo", exc_info=True)
             await self._client.send_message("me", text, parse_mode="html")
         return self.strings("p_sent")
-
-    def get(self, *args) -> dict:
-        return self._db.get(self.strings["name"], *args)
-
-    def set(self, *args) -> None:
-        return self._db.set(self.strings["name"], *args)
 
     async def client_ready(self, client, db) -> None:
         self._db = db
@@ -170,29 +171,35 @@ class GeekInfoMod(loader.Module):
         )
 
     @staticmethod
-    def _read_git() -> tuple:
-        """Blocking: commit, its link and the update status key ("" if unknown)"""
+    def _read_git(fetch: bool) -> tuple:
+        """Blocking: commit, its link and the update status key ("" if unknown).
+        `fetch`: ask GitHub first, else compare with what was fetched last"""
         try:
             # Same repo as `utils.get_git_info`, not the current working directory
             repo = git.Repo(os.path.dirname(utils.get_base_dir()))
-            diff = repo.git.log(["HEAD..origin", "--oneline"])
-            upd = "update_required" if diff else "up_to_date"
+            if fetch:
+                try:
+                    repo.git.fetch("origin", kill_after_timeout=GIT_TIMEOUT)
+                except Exception as e:  # no network: the last known state
+                    logger.debug(f"Can't check for updates: {e}")
+            upd = "update_required" if main.commits_behind(repo) else "up_to_date"
         except Exception:
             upd = ""
         ver, gitlink = utils.get_git_info()
         return ver, gitlink, upd
 
-    async def _refresh_git(self, force: bool = False) -> None:
-        """Re-read git off the event loop when the cached state is older than GIT_TTL"""
+    async def _refresh_git(self, fetch: bool = True) -> None:
+        """Re-read git off the event loop. Requests at the same time share one check"""
         async with self._git_lock:
-            if not force and time.monotonic() - self._git_at < GIT_TTL:
+            if fetch and time.monotonic() - self._git_at < GIT_MIN_INTERVAL:
                 return
-            self._git = await utils.run_sync(self._read_git)
-            self._git_at = time.monotonic()
+            self._git = await utils.run_sync(self._read_git, fetch)
+            if fetch:
+                self._git_at = time.monotonic()
 
-    async def _fresh_message(self, force: bool = False) -> str:
-        """`build_message` with fresh (cached) git info"""
-        await self._refresh_git(force)
+    async def _fresh_message(self, fetch: bool = True) -> str:
+        """`build_message` with the update status checked now"""
+        await self._refresh_git(fetch)
         return self.build_message()
 
     def build_message(self):
@@ -200,27 +207,18 @@ class GeekInfoMod(loader.Module):
         Build custom message from the cached git info (see `_fresh_message`)
         """
         ver, gitlink, upd = self._git
-        upd = self.strings(upd) if upd else ""
+        values = {
+            "owner": f'<a href="tg://user?id={self._me.id}">{utils.escape_html(get_display_name(self._me))}</a>',
+            "version": utils.get_version_raw(),
+            "build": f'<a href="{gitlink}">{ver[:8] or "Unknown"}</a>',
+            "upd": self.strings(upd) if upd else "",
+            "platform": utils.get_platform_name(),
+        }
+        default = self.strings("default_message")
         try:
-            return (
-                self.config["custom_message"]
-                if self.config["custom_message"]
-                else self.strings("default_message")
-            ).format(
-                owner=f'<a href="tg://user?id={self._me.id}">{utils.escape_html(get_display_name(self._me))}</a>',
-                version=utils.get_version_raw(),
-                build=f'<a href="{gitlink}">{ver[:8] or "Unknown"}</a>',
-                upd=upd,
-                platform=utils.get_platform_name(),
-            )
-        except KeyError:
-            return self.strings("default_message").format(
-                owner=f'<a href="tg://user?id={self._me.id}">{utils.escape_html(get_display_name(self._me))}</a>',
-                version=utils.get_version_raw(),
-                build=f'<a href="{gitlink}">{ver[:8] or "Unknown"}</a>',
-                upd=upd,
-                platform=utils.get_platform_name(),
-            )
+            return (self.config["custom_message"] or default).format(**values)
+        except (KeyError, IndexError, ValueError, AttributeError):  # a stray brace or an unknown key
+            return default.format(**values)
 
     async def info_inline_handler(self, query: GeekInlineQuery) -> None:
         """
@@ -277,9 +275,9 @@ class GeekInfoMod(loader.Module):
         # so without username the owner is only linked in the text
         return f"https://t.me/{username}" if username else None
 
-    async def _start_menu(self, owner: bool, refresh: bool = False):
+    async def _start_menu(self, owner: bool):
         """Text and keyboard of the menu, `owner` adds private info and controls"""
-        text = await self._fresh_message(force=refresh)
+        text = await self._fresh_message()
         rows = []
 
         if owner:
@@ -375,7 +373,7 @@ class GeekInfoMod(loader.Module):
         if not isinstance(call.message, AiogramMessage):
             return await call.answer()  # Message is too old to be edited
 
-        text, markup = await self._start_menu(True, refresh=True)
+        text, markup = await self._start_menu(True)
 
         try:
             if call.message.photo:

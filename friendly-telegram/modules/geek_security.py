@@ -3,6 +3,7 @@
     █▀█ █ █ █ █▀█ █▀▄ █ ▄  █▀█  █  █▀█ █ ▀ █ █▀█
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 # meta pic: https://img.icons8.com/stickers/100/000000/enter-pin.png
@@ -11,7 +12,7 @@
 import functools
 from types import FunctionType
 from typing import List, Union
-from telethon.tl.types import Message, User, PeerUser
+from telethon.tl.types import Message, User
 from .. import loader, utils, main, security
 from ..miniapp import ui
 from telethon.utils import get_display_name
@@ -112,6 +113,17 @@ class GeekSecurityMod(loader.Module):
     }
 
     strings_ru = {
+        "_cls_doc": "Права доступа к командам",
+        "_cmd_doc_security": "[команда] - Настроить, кому доступна команда",
+        "_cmd_doc_sudoadd": "<пользователь> - Добавить в группу sudo",
+        "_cmd_doc_owneradd": "<пользователь> - Добавить в группу owner",
+        "_cmd_doc_supportadd": "<пользователь> - Добавить в группу support",
+        "_cmd_doc_sudorm": "<пользователь> - Убрать из группы sudo",
+        "_cmd_doc_ownerrm": "<пользователь> - Убрать из группы owner",
+        "_cmd_doc_supportrm": "<пользователь> - Убрать из группы support",
+        "_cmd_doc_sudolist": "Показать группу sudo",
+        "_cmd_doc_ownerlist": "Показать группу owner",
+        "_cmd_doc_supportlist": "Показать группу support",
         "no_command": "🚫 <b>Команда </b><code>{}</code><b> не найдена!</b>",
         "permissions": "🔐 <b>Здесь можно настроить права для </b><code>{}{}</code>",
         "close_menu": "🙈 Закрыть меню",
@@ -255,14 +267,18 @@ class GeekSecurityMod(loader.Module):
         if user.id == (await self._client.get_me(True)).user_id:
             raise ui.UIError(self.strings("p_self"))
 
-        self._db.set(
-            security.__name__, group, list(set(self._db.get(security.__name__, group, [])) | {user.id})
-        )
-        self._p_reload()
+        self._set_member(group, user.id, True)
         return self.strings("p_added").format(get_display_name(user), group)
 
     def _p_remove(self, group: str, user: int) -> None:
-        self._db.set(security.__name__, group, list(set(self._db.get(security.__name__, group, [])) - {user}))
+        self._set_member(group, user, False)
+
+    def _set_member(self, group: str, user: int, member: bool) -> None:
+        """Add to or remove from a group. Shared by the page and the commands"""
+        users = set(self._db.get(security.__name__, group, [])) - {user}
+        if member:
+            users.add(user)
+        self._db.set(security.__name__, group, list(users))
         self._p_reload()
 
     def _switch_bit(self, mask: int, group: str, allowed: bool) -> int:
@@ -281,18 +297,12 @@ class GeekSecurityMod(loader.Module):
     def _p_mask(self, group: str, allowed: bool) -> None:
         self._set_global_bit(group, allowed)
 
-    def get(self, *args) -> dict:
-        return self._db.get(self.strings["name"], *args)
-
-    def set(self, *args) -> None:
-        return self._db.set(self.strings["name"], *args)
+    def _prefix(self) -> str:
+        return utils.escape_html(self._db.get(main.__name__, "command_prefix", False) or ".")
 
     async def client_ready(self, client, db) -> None:
         self._db = db
         self._client = client
-        self.prefix = utils.escape_html(
-            (self._db.get(main.__name__, "command_prefix", False) or ".")
-        )
 
         self._me = (await client.get_me()).id
 
@@ -312,7 +322,7 @@ class GeekSecurityMod(loader.Module):
 
         await call.answer(self.strings("perm_set"))
         await call.edit(
-            self.strings("permissions").format(self.prefix, command),
+            self.strings("permissions").format(self._prefix(), command),
             reply_markup=self._build_markup(cmd),
         )
 
@@ -418,7 +428,7 @@ class GeekSecurityMod(loader.Module):
         cmd = self.allmodules.commands[args]
 
         await self.inline.form(
-            self.strings("permissions").format(self.prefix, args),
+            self.strings("permissions").format(self._prefix(), args),
             reply_markup=self._build_markup(cmd),
             message=message,
             ttl=5 * 60,
@@ -450,7 +460,7 @@ class GeekSecurityMod(loader.Module):
 
             user = await self._client.get_entity(reply.sender_id)
 
-        if not isinstance(user, (User, PeerUser)):
+        if not isinstance(user, User):
             await utils.answer(message, self.strings("not_a_user"))
             return
 
@@ -498,11 +508,7 @@ class GeekSecurityMod(loader.Module):
             )
             return
 
-        self._db.set(
-            security.__name__,
-            group,
-            list(set(self._db.get(security.__name__, group, []) + [user.id])),
-        )
+        self._set_member(group, user.id, True)
 
         m = self.strings(f"{group}_added").format(
             user.id,
@@ -522,11 +528,7 @@ class GeekSecurityMod(loader.Module):
         if not user:
             return
 
-        self._db.set(
-            security.__name__,
-            group,
-            list(set(self._db.get(security.__name__, group, [])) - {user.id}),
-        )
+        self._set_member(group, user.id, False)
 
         m = self.strings(f"{group}_removed").format(
             user.id,

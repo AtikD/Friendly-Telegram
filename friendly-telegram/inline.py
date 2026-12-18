@@ -4,6 +4,7 @@
 
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 #    Modded by GeekTG Team: ported to aiogram 3
@@ -48,7 +49,7 @@ from telethon.tl.functions.contacts import UnblockRequest
 from telethon.tl.types import Message
 from telethon.utils import get_display_name
 
-from . import utils
+from . import premium_emoji, utils
 
 logger = logging.getLogger(__name__)
 
@@ -191,48 +192,66 @@ async def edit(
         logger.error("Invalid type for `text`")
         return False
 
+    # A chosen inline result (`input` button) has no id of the form message,
+    # it is remembered when the form itself is sent
+    inline_message_id = (
+        inline_message_id
+        or getattr(query, "inline_message_id", None)
+        or form.get("inline_message_id")
+    )
+    if not inline_message_id:
+        logger.error("Can't edit the form: its message is unknown yet")
+        return False
+
+    text = premium_emoji.normalize(text)
+
+    # Buttons are passed directly: the form may be already unloaded. The form
+    # itself and the index of its buttons change only after a successful edit
+    markup = self._generate_markup(form_uid, reply_markup, index=False)
+    while True:
+        try:
+            if form.get("photo"):
+                # A photo form has a caption, not a text
+                await self.bot.edit_message_caption(
+                    caption=text,
+                    inline_message_id=inline_message_id,
+                    parse_mode="HTML",
+                    reply_markup=markup,
+                )
+            else:
+                await self.bot.edit_message_text(
+                    text=text,
+                    inline_message_id=inline_message_id,
+                    parse_mode="HTML",
+                    link_preview_options=LinkPreviewOptions(
+                        is_disabled=disable_web_page_preview
+                    ),
+                    reply_markup=markup,
+                )
+        except TelegramRetryAfter as e:
+            logger.info(f"Sleeping {e.retry_after}s on aiogram FloodWait...")
+            await asyncio.sleep(e.retry_after)
+            continue
+        except TelegramBadRequest as e:
+            if "message is not modified" in e.message:
+                # Just remove preloader from user's button
+                await _silent_answer(query)
+            elif "MESSAGE_ID_INVALID" in e.message or "not found" in e.message:
+                await _silent_answer(
+                    query, "I should have edited some message, but it is deleted :("
+                )
+                return
+            else:
+                raise
+        break
+
     form["buttons"] = reply_markup
     if isinstance(force_me, bool):
         form["force_me"] = force_me
     if isinstance(always_allow, list):
         form["always_allow"] = always_allow
-
-    try:
-        await self.bot.edit_message_text(
-            text=text,
-            inline_message_id=inline_message_id or query.inline_message_id,
-            parse_mode="HTML",
-            link_preview_options=LinkPreviewOptions(
-                is_disabled=disable_web_page_preview
-            ),
-            # Buttons are passed directly: the form may be already unloaded
-            reply_markup=self._generate_markup(form_uid, reply_markup),
-        )
-    except TelegramRetryAfter as e:
-        logger.info(f"Sleeping {e.retry_after}s on aiogram FloodWait...")
-        await asyncio.sleep(e.retry_after)
-        return await edit(
-            text,
-            reply_markup,
-            force_me,
-            always_allow,
-            self,
-            query,
-            form,
-            form_uid,
-            inline_message_id,
-            disable_web_page_preview,
-        )
-    except TelegramBadRequest as e:
-        if "message is not modified" in e.message:
-            # Just remove preloader from user's button
-            await _silent_answer(query)
-        elif "MESSAGE_ID_INVALID" in e.message or "not found" in e.message:
-            await _silent_answer(
-                query, "I should have edited some message, but it is deleted :("
-            )
-        else:
-            raise
+    if form_uid in self._forms:
+        self._index_form(form_uid)
 
 
 async def custom_next_handler(
@@ -258,7 +277,7 @@ async def custom_next_handler(
         await call.answer("No photos left", show_alert=True)
         return
 
-    _caption = caption() if callable(caption) else caption
+    _caption = premium_emoji.normalize(caption() if callable(caption) else caption)
 
     try:
         await self.bot.edit_message_media(
@@ -357,6 +376,10 @@ class InlineManager:
         self.started_at = 0
 
         self.bot = None
+        # Set by `_register_manager`, which isn't called with `--no-inline`
+        self.bot_username = None
+        self._me = None
+        self._name = None
         self._dp = None
         self._task = None
         self._cleaner_task = None
@@ -454,11 +477,12 @@ class InlineManager:
             m = await conv.send_message("/newbot")
             r = await conv.get_response()
 
-            if "20" in r.raw_text:
-                return False
-
             await m.delete()
             await r.delete()
+
+            if "20" in r.raw_text:
+                logger.error("Can't create the inline bot: the account has 20 bots")
+                return False
 
             await asyncio.sleep(2)
 
@@ -494,6 +518,8 @@ class InlineManager:
             return True
 
         logger.info("Bot token not found in db, attempting search in BotFather")
+        # `_create_bot` is called only from here, so it is muted for it too
+        await utils.mute(self._client, "@BotFather")
         # Start conversation with BotFather to attempt search
         async with self._client.conversation("@BotFather", exclusive=False) as conv:
             # Wrap it in try-except in case user banned BotFather
@@ -843,12 +869,13 @@ class InlineManager:
             await self.bot.session.close()
 
     def _generate_markup(
-        self, form_uid: Union[str, list], buttons: list = False
+        self, form_uid: Union[str, list], buttons: list = False, index: bool = True
     ) -> InlineKeyboardMarkup:
         """Generate markup for form
 
         `form_uid` is either uid of a form, or list of button rows. For a form
-        `buttons` are its rows, by default taken from the registered form"""
+        `buttons` are its rows, by default taken from the registered form.
+        `index=False` leaves the index of the form's buttons as it is"""
         if isinstance(form_uid, str):
             if buttons is False:
                 form = self._forms.get(form_uid)
@@ -856,7 +883,7 @@ class InlineManager:
 
             rows = buttons or []
         else:
-            rows = form_uid or []
+            rows = _normalize_markup(form_uid or [])
 
         keyboard = []
         for row in rows:
@@ -911,7 +938,7 @@ class InlineManager:
             if line:
                 keyboard.append(line)
 
-        if isinstance(form_uid, str):
+        if isinstance(form_uid, str) and index:
             # Buttons got their callback data / switch queries just now
             self._index_form(form_uid)
 
@@ -1028,12 +1055,13 @@ class InlineManager:
                         ),
                     )
                 ],
-                cache_time=60,
+                cache_time=0,
+                is_personal=True,
             )
 
     async def _answer_gallery(self, inline_query: InlineQuery, gallery: dict) -> None:
         caption = gallery["caption"]
-        caption = caption() if callable(caption) else caption
+        caption = premium_emoji.normalize(caption() if callable(caption) else caption)
 
         await inline_query.answer(
             [
@@ -1089,9 +1117,7 @@ class InlineManager:
             or user_id in form["always_allow"]
         )
 
-    async def _callback_query_handler(
-        self, query: CallbackQuery, reply_markup: List[List[dict]] = None
-    ) -> None:
+    async def _callback_query_handler(self, query: CallbackQuery) -> None:
         """Callback query handler (buttons' presses)"""
         self._answered[query.id] = False
         try:
@@ -1176,6 +1202,14 @@ class InlineManager:
         if not query:
             return
 
+        if query[0] in self._forms and chosen_inline_query.inline_message_id:
+            # The form itself was sent: remember its message for `call.edit`
+            # of `input` buttons, whose results don't carry it
+            self._forms[query[0]]["inline_message_id"] = (
+                chosen_inline_query.inline_message_id
+            )
+            return
+
         found = self._find_button("input", query[0])
         if not found:
             return
@@ -1213,6 +1247,26 @@ class InlineManager:
             await (message.edit if message.out else message.respond)(msg)
         else:
             await self._client.send_message(message, msg)
+
+    def _can_send(self, what: str) -> bool:
+        """The bot is ready (not `--no-inline`, the token is valid)"""
+        if self.init_complete and self.bot_username:
+            return True
+
+        logger.error(f"Can't send inline {what}: the inline bot is not running")
+        return False
+
+    @staticmethod
+    async def _delete_command(message: Union[Message, int]) -> None:
+        """Remove the command message, which is replaced by the form. Only an
+        own one: a sudo user's command in a group may be undeletable"""
+        if not isinstance(message, Message) or not message.out:
+            return
+
+        try:
+            await message.delete()
+        except Exception:
+            logger.debug("Can't delete the command message", exc_info=True)
 
     @staticmethod
     def _valid_send_args(message: Any, force_me: Any, always_allow: Any, ttl: Any) -> bool:
@@ -1276,6 +1330,9 @@ class InlineManager:
                 photo
                         Url of photo to send form with
         """
+        if not self._can_send("form"):
+            return False
+
         reply_markup = _normalize_markup(reply_markup)
 
         if always_allow is None:
@@ -1321,7 +1378,7 @@ class InlineManager:
         form_uid = rand(30)
 
         self._forms[form_uid] = {
-            "text": text,
+            "text": premium_emoji.normalize(text),
             "buttons": reply_markup,
             "ttl": self._ttl(ttl),
             "force_me": force_me,
@@ -1342,8 +1399,7 @@ class InlineManager:
 
         self._forms[form_uid]["chat"] = utils.get_chat_id(m)
         self._forms[form_uid]["message_id"] = m.id
-        if isinstance(message, Message):
-            await message.delete()
+        await self._delete_command(message)
 
         return form_uid
 
@@ -1383,6 +1439,9 @@ class InlineManager:
                     be bigger, than default one (1 day)
                     and must be either `int` or `False`
         """
+
+        if not self._can_send("gallery"):
+            return False
 
         if not isinstance(caption, str) and not callable(caption):
             logger.error("Invalid type for `caption`")
@@ -1443,8 +1502,7 @@ class InlineManager:
 
         self._galleries[gallery_uid]["chat"] = utils.get_chat_id(m)
         self._galleries[gallery_uid]["message_id"] = m.id
-        if isinstance(message, Message):
-            await message.delete()
+        await self._delete_command(message)
 
         return gallery_uid
 

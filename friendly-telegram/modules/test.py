@@ -4,6 +4,7 @@
 
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 # scope: inline_content
@@ -13,7 +14,7 @@ import time
 import logging
 from io import BytesIO
 
-from .. import loader, utils
+from .. import loader, log, utils
 from ..miniapp import ui
 from telethon.tl.functions.updates import GetStateRequest
 
@@ -59,6 +60,11 @@ class TestMod(loader.Module):
     }
 
     strings_ru = {
+        "_cls_doc": "Логи и проверка юзербота",
+        "_cmd_doc_dump": "<ответ> - Показать сообщение как объект Telethon",
+        "_cmd_doc_logs": "<уровень> - Прислать логи\nНа уровнях ниже WARNING в них могут быть личные данные",
+        "_cmd_doc_suspend": "<секунды> - Приостановить юзербота",
+        "_cmd_doc_ping": "Проверить скорость ответа",
         "results_ping": "⏱ <b>Пинг:</b> <code>{}</code> <b>мс</b>",
         "suspended": "🥶 <b>Бот приостановлен на</b> <code>{}</code> <b>секунд</b>",
         "p_title": "Самопроверка",
@@ -215,12 +221,8 @@ class TestMod(loader.Module):
             return
 
         # Built only once the confidentiality check has passed
-        logs = "\n\n".join(
-            [
-                ("\n".join(handler.dumps(lvl)))
-                for handler in logging.getLogger().handlers
-            ]
-        ).encode("utf-16")
+        handler = log.get_memory_handler()
+        logs = "\n".join(handler.dumps(lvl) if handler else []).encode("utf-16")
 
         if len(logs) <= 2:
             if isinstance(message, Message):

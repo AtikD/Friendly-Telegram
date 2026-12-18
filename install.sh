@@ -17,6 +17,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 # Installs the userbot on a Linux VPS:
 #   system packages -> uv + cloudflared -> clone -> `uv sync` -> first login
@@ -135,7 +136,11 @@ fi
 
 ##############################################################################
 
-UV_DIR="$RUN_HOME/.local/bin"
+# uv and cloudflared go here. uv may also come from elsewhere (e.g. a
+# system-wide /usr/local/bin/uv), but cloudflared always lives here: the
+# user can't write to system directories.
+LOCAL_BIN="$RUN_HOME/.local/bin"
+UV_DIR="$LOCAL_BIN"
 UV="$UV_DIR/uv"
 if [ ! -x "$UV" ]; then
 	if command -v uv >/dev/null && [ "$(id -un)" = "$RUN_USER" ]; then
@@ -150,7 +155,7 @@ fi
 [ -x "$UV" ] || die "uv not found at $UV."
 
 # cloudflared gives the mini app panel a public HTTPS url (quick tunnel)
-CLOUDFLARED="$UV_DIR/cloudflared"
+CLOUDFLARED="$LOCAL_BIN/cloudflared"
 if ! command -v cloudflared >/dev/null && [ ! -x "$CLOUDFLARED" ]; then
 	case "$(uname -m)" in
 		x86_64 | amd64) CF_ARCH="amd64" ;;
@@ -162,7 +167,7 @@ if ! command -v cloudflared >/dev/null && [ ! -x "$CLOUDFLARED" ]; then
 
 	if [ -n "$CF_ARCH" ]; then
 		info "Installing cloudflared..."
-		as_user mkdir -p "$UV_DIR"
+		as_user mkdir -p "$LOCAL_BIN"
 		if quiet as_user curl -fLso "$CLOUDFLARED.tmp" \
 			"https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$CF_ARCH"; then
 			as_user chmod +x "$CLOUDFLARED.tmp"
@@ -203,6 +208,10 @@ if [ "$CREATE_SERVICE" = "yes" ] && command -v systemctl >/dev/null; then
 	info "Creating systemd service $SERVICE..."
 	# PATH contains uv (the updater installs new dependencies with it)
 	# and cloudflared (the mini app tunnel).
+	UNIT_PATH="$LOCAL_BIN"
+	if [ "$UV_DIR" != "$LOCAL_BIN" ]; then
+		UNIT_PATH="$UNIT_PATH:$UV_DIR"
+	fi
 	$SUDO tee "/etc/systemd/system/$SERVICE.service" >/dev/null <<EOF
 [Unit]
 Description=Friendly-Telegram userbot
@@ -213,7 +222,7 @@ Wants=network-online.target
 Type=simple
 User=$RUN_USER
 WorkingDirectory=$INSTALL_DIR
-Environment=PATH=$UV_DIR:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=$UNIT_PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=PYTHONUNBUFFERED=1
 ExecStart=$PYTHON -m friendly-telegram ${ROOT_FLAG[*]}
 Restart=always

@@ -4,6 +4,7 @@
 
     Copyright 2022 t.me/hikariatama
     Licensed under the GNU GPLv3
+    Modified by AtikD, 2026
 """
 
 import logging
@@ -21,13 +22,18 @@ logger = logging.getLogger(__name__)
 
 
 class FakeDbException(Exception):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    """Code used `db` while `enable_db_eval` is off"""
 
 
 class FakeDb:
+    """Stands for `db` in evaluated code while `enable_db_eval` is off.
+
+    Only a guard against careless edits (`db.set` from a snippet found
+    somewhere), not protection: evaluated code runs as the owner and can
+    reach the database anyway (`self._db`, `self.allmodules`, `main`)"""
+
     def __getattr__(self, *args, **kwargs):
-        raise FakeDbException("Database read-write permission required")
+        raise FakeDbException("Turn on access to db first (.e asks for it)")
 
 
 @loader.tds
@@ -39,12 +45,11 @@ class PythonMod(loader.Module):
         "eval": "<b>🎬 Code:</b>\n<code>{}</code>\n<b>🪄 Result:</b>\n<code>{}</code>",
         "err": "<b>🎬 Code:</b>\n<code>{}</code>\n\n<b>🚫 Error:</b>\n<code>{}</code>",
         "db_permission": (
-            "⚠️ <b>Do not use </b><code>db.set</code><b>,"
-            "</b><code>db.get</code><b> and other db operations."
-            "You have core modules to control anything you want</b>\n\n"
-            "<i>Theses commands may <b><u>crash</u></b> your userbot "
+            "⚠️ <b>The code uses </b><code>db</code><b>. "
+            "Core modules already control everything you need</b>\n\n"
+            "<i>Wrong changes to the database may <b><u>crash</u></b> your userbot "
             "or even make it <b><u>unusable</u></b>!</i>\n\n"
-            "<i>If you issue any errors after allowing this option "
+            "<i>If you get errors after allowing this option "
             "<b><u>you will not get any help in support chat</u></b>!</i>"
         ),
         "p_title": "Run Python",
@@ -56,11 +61,17 @@ class PythonMod(loader.Module):
         "p_done": "Done",
         "p_failed": "Finished with an error",
         "p_db": "Access to db",
-        "p_db_doc": "Lets code read and change the database. Wrong changes can break the userbot",
+        "p_db_doc": (
+            "Gives code the db name. Off, it guards against a careless db.set, "
+            "but isn't protection: the code runs as you. Wrong changes can break the userbot"
+        ),
         "p_db_needed": "The code uses db: turn on Access to db below",
     }
 
     strings_ru = {
+        "_cls_doc": "Выполнение кода на Python",
+        "_cmd_doc_e": "<код> - Выполнить код на Python",
+        "_cmd_doc_eval": "<код> - То же, что .e",
         "p_title": "Выполнить Python",
         "p_code": "Код",
         "p_run": "Выполнить",
@@ -70,8 +81,19 @@ class PythonMod(loader.Module):
         "p_done": "Готово",
         "p_failed": "Завершилось с ошибкой",
         "p_db": "Доступ к db",
-        "p_db_doc": "Разрешает коду читать и менять базу. Неверные изменения могут сломать юзербот",
+        "p_db_doc": (
+            "Даёт коду имя db. Выключенный, он страхует от случайного db.set, но не защищает: "
+            "код выполняется от вашего имени. Неверные изменения могут сломать юзербот"
+        ),
         "p_db_needed": "Код обращается к db: включите «Доступ к db» ниже",
+        "db_permission": (
+            "⚠️ <b>Код обращается к </b><code>db</code><b>. "
+            "Всё нужное уже настраивается встроенными модулями</b>\n\n"
+            "<i>Неверные изменения базы могут <b><u>сломать</u></b> юзербот "
+            "или сделать его <b><u>непригодным</u></b>!</i>\n\n"
+            "<i>Если после этого что-то сломается, "
+            "<b><u>в чате поддержки не помогут</u></b>!</i>"
+        ),
     }
 
     # ---------------------------------------------------------- mini app page

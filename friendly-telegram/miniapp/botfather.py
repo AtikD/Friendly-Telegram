@@ -15,6 +15,8 @@ from telethon.errors import BadRequestError, BotResponseTimeoutError, YouBlocked
 from telethon.tl.functions.contacts import UnblockRequest
 from telethon.tl.functions.messages import RequestMainWebViewRequest
 
+from .. import utils
+
 logger = logging.getLogger(__name__)
 
 BOTFATHER = "@BotFather"
@@ -85,6 +87,7 @@ class Dialog:
         self._screen = None
 
     async def __aenter__(self):
+        await utils.mute(self._client, BOTFATHER)
         return self
 
     async def __aexit__(self, *_):

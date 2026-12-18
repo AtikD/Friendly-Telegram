@@ -1,263 +1,281 @@
-# GeekTG.inline Docs [beta]
-Начиная с обновления **GeekTG 3.0.0**, всем пользователям доступны возможности **inline**.
+# Инлайн: формы, галереи, кнопки
 
-Для каждого модуля по умолчанию доступен атрибут `inline`. Все операции выполняются через него.
+Юзербот поднимает личного бота (aiogram 3) и через него отправляет сообщения с кнопками. Все возможности доступны модулю через атрибут `self.inline` (это `inline.InlineManager`). Он появляется перед `client_ready`, поэтому в `__init__` его ещё нет.
 
-> С **GeekTG 3.2.0** инлайн работает на **aiogram 3**. `self.inline.bot` - это `aiogram.Bot` версии 3: его методы принимают только именованные аргументы (`bot.send_message(chat_id=..., text=...)`), а типы (`InlineKeyboardButton(text=..., ...)` и т. д.) создаются тоже только с именованными аргументами. Объект `call` в обработчиках кнопок - обертка над `aiogram.types.CallbackQuery`: все поля и методы (`call.data`, `call.from_user`, `call.answer(...)`) доступны как раньше, плюс `call.edit`, `call.delete`, `call.unload`, `call.form`.
+Общие правила модулей описаны в [mods.md](mods.md).
 
-## Скопы
-Модули, использующие **любые** возможности инлайна, должны содержать комментарий `# scope: inline`. Остальные скопы (`geektg_only`, `geektg_min` и др.) описаны в разделе «Скопы и метаданные» в [mods.md](mods.md).
+## Когда бота нет
 
-## Создание формы
-Для создания кнопок в сообщении, используй встроенный **менеджер форм**:
+Бот может отсутствовать: юзербот запущен с `--no-inline` или бота не удалось создать через BotFather. Тогда `self.inline.init_complete` равен `False`, а `self.inline.bot` и `self.inline.bot_username` равны `None`.
 
-### Референс:
+- Модуль, которому инлайн нужен обязательно, помечается комментарием `# scope: inline`. Без бота `.loadmod` и `.dlmod` такой модуль не загрузят.
+- Без бота `form` и `gallery` ничего не отправляют: пишут ошибку в лог и возвращают `False`.
+- Модуль, который может обойтись без кнопок, проверяет `self.inline.init_complete` и отвечает обычным текстом:
+
+```python
+if self.inline.init_complete:
+    await self.inline.form(text="Выберите уровень", message=message, reply_markup=markup)
+else:
+    await utils.answer(message, "Укажите уровень аргументом")
+```
+
+## Форма
+
 ```python
 async def form(
-        self,
-        text: str,
-        message: Union[Message, int],
-        reply_markup: List[List[dict]] = None,
-        force_me: bool = True,
-        always_allow: List[int] = None,
-        ttl: Union[int, bool] = False,
-        photo: str = None,
-    ) -> Union[str, bool]:
+    self,
+    text: str,
+    message: Union[Message, int],
+    reply_markup: List[List[dict]] = None,
+    force_me: bool = True,
+    always_allow: List[int] = None,
+    ttl: Union[int, bool] = False,
+    photo: str = None,
+) -> Union[str, bool]
 ```
-`photo` - необязательная ссылка на картинку: тогда форма отправляется фотографией, а `text` становится подписью.
-### Пример:
+
+- `text` — текст сообщения в HTML. Премиум-эмодзи пишутся тегом `<tg-emoji emoji-id="…">😀</tg-emoji>` (или `utils.emoji(id, "😀")`), тег `<emoji document_id=…>` из модулей Hikka тоже принимается. Форму отправляет бот, поэтому вместо премиум-эмодзи может показаться обычный.
+- `message` — куда отправить. Если это `Message`, форма уходит в тот же чат (ответом на то же сообщение, на которое отвечала команда), а сама команда удаляется, если это своё сообщение (команду sudo-пользователя юзербот не трогает). Если `int` — это id чата.
+- `reply_markup` — кнопки: список рядов, каждый ряд — список кнопок-словарей. Можно передать одну кнопку (`dict`) или плоский список кнопок: тогда каждая кнопка встанет в свой ряд.
+- `force_me` — при `True` (по умолчанию) кнопки нажимают только владельцы и `always_allow`. При `False` — кто угодно.
+- `always_allow` — id пользователей, которым можно нажимать кнопки в дополнение к владельцам.
+- `ttl` — сколько секунд форма живёт, от 10 до 86400. Значение вне этих границ или `False` означает сутки.
+- `photo` — ссылка на картинку. Тогда форма отправляется фото, а `text` становится подписью.
+
+Возвращает id формы (строку) или `False`. Исключения наружу не выходят: ошибка пишется в лог, а если форму не удалось отправить, в чат приходит сообщение об ошибке инлайн-бота.
+
+Формы хранятся в памяти. Когда истёк `ttl`, юзербот перезапустили или модуль выгрузили, кнопки `callback` и `input` перестают работать (на нажатие бот отвечает «This button is outdated»). Кнопки `url` и `data` продолжают работать.
+
 ```python
-await self.inline.form(
-    text="📊 Poll GeekTG vs. FTG\n🕶 GeekTG: No votes\n😔 FTG: No votes",
-    message=message,
-    reply_markup=[
-        [
-            {
-                "text": "GeekTG",
-                "callback": self.vote,
-                "args": [False]
-            }
+async def pollcmd(self, message):
+    """Опрос с двумя вариантами"""
+    await self.inline.form(
+        text="Что лучше?",
+        message=message,
+        reply_markup=[
+            [
+                {"text": "Чай", "callback": self._vote, "args": ("tea",)},
+                {"text": "Кофе", "callback": self._vote, "args": ("coffee",)},
+            ],
+            [{"text": "Закрыть", "callback": self._close}],
         ],
-        [
-            {
-                "text": "FTG",
-                "callback": self.vote,
-                "args": [True]
-            }
-        ],
-    ],
-    force_me=False,  # optional: Allow other users to access form (all)
-    always_allow=[659800858],  # optional: Permit users with IDs
-    ttl=30,  # optional: Time to live of form in seconds
-)
+        force_me=False,  # голосовать может любой
+        ttl=10 * 60,
+    )
 ```
-![Без имени-1](https://user-images.githubusercontent.com/36935426/157850552-ff489e8e-3f64-4139-b1d6-b95c430707c0.png)
 
-Примеры возможных кнопок разных типов:
+## Кнопки
 
-### Кнопка с обработчиком в виде функции:
+У каждой кнопки есть `text` и один из ключей `url`, `callback`, `input` или `data`. Кнопка без них не попадёт в форму: `form` вернёт `False`.
+
+### Ссылка
+
 ```python
-{
-    "text": "Button with function",
-    "callback": self.callback_handler,
-    "args": (arg1, ),  # optional arguments passed to callback
-    "kwargs": {"arg1name": "arg1"},  # optional kwargs passed to callback
-}
+{"text": "Репозиторий", "url": "https://github.com/AtikD/Friendly-Telegram"}
 ```
-### Кнопка с кастомным обработчиком (button_callback_handler):
+
+### Обработчик-функция
+
 ```python
 {
-    "text": "Button with custom payload",
-    "data": "custom_payload",
-}
-```
-### Кнопка со ссылкой:
-```python
-{
-    "text": "URL Button",
-    "url": "https://example.com",
-}
-```
-### Кнопка, которая просит пользователя ввести значение:
-```python
-{
-    "text": "✍️ Enter value",
-    "input": "✍️ Enter new configuration value for this option",
-    "handler": self.input_handler,
-    "args": (arg1, ),  # optional arguments passed to callback
-    "kwargs": {"arg1name": "arg1"},  # optional kwargs passed to callback
+    "text": "Удалить",
+    "callback": self._delete,
+    "args": (chat_id,),          # необязательно
+    "kwargs": {"silent": True},  # необязательно
 }
 ```
 
-При создании, форма возвращает `False`, если произошла какая-то ошибка, либо строку с `form_uid`.
+При нажатии вызывается `await self._delete(call, chat_id, silent=True)`. Строку `callback_data` кнопки юзербот генерирует сам. Обработчик может быть методом модуля или обычной функцией. Не называйте его `...cmd`: такие методы становятся командами.
 
-> ⚠️ **При возникновении ошибки при создании формы, exception не поднимается!**
+### Ввод значения
+
+```python
+{
+    "text": "Изменить имя",
+    "input": "Введите новое имя",  # заголовок подсказки
+    "handler": self._set_name,
+    "args": (user_id,),            # необязательно
+}
+```
+
+Кнопка вставляет в поле ввода `@бот <id>`. Пользователь дописывает значение и выбирает подсказку, после чего вызывается `await self._set_name(call, value, user_id)`, где `value` — введённый текст (строка, может быть пустой). Служебное сообщение «Transferring value to userbot...» юзербот удаляет сам.
+
+Вводить значение могут только владельцы и `always_allow`, независимо от `force_me`. `call` здесь — обёртка над `ChosenInlineResult`, а не над нажатием: `call.answer` у него нет. `call.edit` меняет саму форму, как и у обычной кнопки.
+
+### Своя строка данных
+
+```python
+{"text": "Разбанить", "data": f"unban/{chat_id}/{user_id}"}
+```
+
+Нажатие такой кнопки получают обработчики `*_callback_handler` (см. ниже). Кнопка не зависит от формы, поэтому работает и после перезапуска. Telegram ограничивает строку 64 байтами.
+
+## Объект `call`
+
+Обработчик кнопки `callback` или `input` получает `inline.InlineCall`. Это обёртка: все поля и методы исходного объекта aiogram (`call.data`, `call.from_user`, `call.inline_message_id`, `call.answer(...)`) доступны как обычно. Дополнительно:
+
+- `await call.edit(text, reply_markup=None, force_me=None, always_allow=None, disable_web_page_preview=True)` — заменить текст и кнопки формы. Без `reply_markup` кнопки пропадут. `force_me` и `always_allow` меняются, только если переданы. У формы с `photo` меняется подпись, фото остаётся.
+- `await call.delete()` — удалить сообщение формы и забыть форму. Возвращает `True` или `False`.
+- `await call.unload()` — забыть форму, не трогая сообщение: кнопки `callback` и `input` перестанут работать.
+- `call.form` — словарь формы: `id`, `text`, `buttons`, `ttl` (время выгрузки, unix-время), `force_me`, `always_allow`, `chat`, `message_id`, `photo`.
+
+```python
+async def _vote(self, call, choice: str) -> None:
+    self._votes[choice] = self._votes.get(choice, 0) + 1
+    await call.answer("Голос принят")
+    await call.edit(
+        f"Чай: {self._votes.get('tea', 0)}\nКофе: {self._votes.get('coffee', 0)}",
+        reply_markup=call.form["buttons"],
+    )
+
+async def _close(self, call) -> None:
+    await call.delete()
+```
+
+Если обработчик не вызвал `call.answer`, юзербот не отвечает за него, и часики на кнопке крутятся, пока клиент Telegram не сбросит их сам. Если обработчик упал, пользователь увидит «Error occurred while processing request», а трейсбек попадёт в лог.
+
+Объекты aiogram 3 неизменяемые, поэтому `call.edit`, `call.delete` и остальное живут на обёртке, а не на `CallbackQuery`.
+
+## Обработчики `*_callback_handler`
+
+Метод модуля, имя которого кончается на `_callback_handler`, получает каждое нажатие инлайн-кнопки бота: и кнопок `data`, и кнопок форм. Аргумент — обычный `aiogram.types.CallbackQuery` без `edit`/`delete`. Поэтому обработчик сначала проверяет `call.data` и молча выходит, если нажатие не его:
+
+```python
+async def unban_callback_handler(self, call: CallbackQuery) -> None:
+    """
+    Unban button
+    @allow: all
+    """
+    parts = call.data.split("/")
+    if parts[0] != "unban" or len(parts) != 3:
+        return
+
+    await self._client.edit_permissions(int(parts[1]), int(parts[2]), view_messages=True)
+    await call.answer("Разбанен")
+    await self.inline.bot.edit_message_text(
+        text="Пользователь разбанен",
+        inline_message_id=call.inline_message_id,
+    )
+```
+
+Методы aiogram 3 принимают только именованные аргументы. Если ни один обработчик не ответил на нажатие, юзербот ответит сам.
+
+## Права: `@allow` и `@restrict`
+
+`*_callback_handler` и `*_inline_handler` по умолчанию доступны только владельцам: самому аккаунту и группе `owner` из `.security`. Другим доступ открывают строки в докстринге:
+
+- `@allow: <правило>` — разрешить;
+- `@restrict: <правило>` — запретить. Запрет сильнее разрешения.
+
+Правило — это группы `all`, `sudo`, `support` и id пользователей через любой разделитель. Id сравниваются целиком: `@allow: 659800858` не пускает пользователя `6598`. Владельцев ограничить нельзя.
+
+```python
+async def vote_callback_handler(self, call: CallbackQuery) -> None:
+    """
+    Poll votes
+    @allow: all
+    @restrict: 111111, 222222
+    """
+```
+
+Здесь нажимать могут все, кроме `111111` и `222222`. Строки с `@` не показываются в списке инлайн-команд.
+
+Кнопки форм (`callback`, `input`) докстринги не читают: для них действуют `force_me` и `always_allow`.
 
 ## Галерея
-Начиная с обновления 3.1.22 в GeekTG доступны inline-галереи. Вызвать ее очень просто:
+
+```python
+async def gallery(
+    self,
+    caption: Union[str, FunctionType],
+    message: Union[Message, int],
+    next_handler: FunctionType,
+    force_me: bool = False,
+    always_allow: bool = False,
+    ttl: int = False,
+) -> Union[bool, str]
+```
+
+Галерея — фото с кнопкой «Next ➡️», которая заменяет его следующим.
+
+- `caption` — подпись (HTML, премиум-эмодзи — как в `text` формы): строка или обычная (не `async`) функция без аргументов. Функция вызывается для каждого фото.
+- `next_handler` — `async`-функция без аргументов, возвращает ссылку на следующее фото. Первый вызов — при создании галереи, он должен вернуть строку. Дальше функция может вернуть `False`, тогда пользователь увидит «No photos left».
+- `force_me` — по умолчанию `False`: листать может любой.
+- `message`, `always_allow`, `ttl` — как у формы.
+
+Возвращает id галереи или `False`.
 
 ```python
 import itertools
-import random
 
 PHOTOS = [
-    "https://example.com/photos/1.jpg",
-    "https://example.com/photos/2.jpg",
-    "https://example.com/photos/3.jpg",
+    "https://example.com/1.jpg",
+    "https://example.com/2.jpg",
 ]
 
 
-def generate_caption() -> str:
-    return random.choice(["Да", "Нет"])
-
-
-async def gallerycmd(self, message):
+async def catscmd(self, message):
+    """Галерея котов"""
     photos = itertools.cycle(PHOTOS)
 
     async def next_photo() -> str:
         return next(photos)
 
-    await self.inline.gallery(
-        caption=generate_caption,
-        message=message,
-        next_handler=next_photo,
+    await self.inline.gallery(caption="Кот", message=message, next_handler=next_photo)
+```
+
+Если ссылки нужно получать из сети, делайте запрос асинхронно (например, через `aiohttp`). Блокирующий вызов в `next_handler` замораживает весь юзербот.
+
+## Инлайн-команды (`@бот ...`)
+
+Метод `<имя>_inline_handler` обрабатывает запросы `@бот <имя> ...`. Имя сравнивается с первым словом запроса без учёта регистра. Аргумент — `inline.GeekInlineQuery`:
+
+- `query.args` — текст после имени команды (`""`, если его нет);
+- `query.inline_query` — исходный `aiogram.types.InlineQuery`; его поля и методы (`query.answer`, `query.from_user`) доступны и на самой обёртке.
+
+Отвечают так же, как в aiogram 3: `await query.answer([...])`. Каждому результату нужен уникальный `id`, для этого есть `rand`:
+
+```python
+from aiogram.types import InlineQueryResultArticle, InputTextMessageContent
+
+from ..inline import GeekInlineQuery, rand
+
+
+async def echo_inline_handler(self, query: GeekInlineQuery) -> None:
+    """
+    Repeat the text
+    @allow: all
+    """
+    text = query.args or "пусто"
+    await query.answer(
+        [
+            InlineQueryResultArticle(
+                id=rand(20),
+                title="Повторить",
+                description=text,
+                input_message_content=InputTextMessageContent(
+                    message_text=utils.escape_html(text),
+                    parse_mode="HTML",
+                ),
+            )
+        ],
+        cache_time=0,
     )
 ```
-Здесь `generate_caption` - функция, возвращающая описание фото
-`next_photo` - асинхронная функция, возвращающая ссылку на следующую картинку (первую - при создании галереи, следующие - при нажатии на кнопку Next). Если она вернет `False`, пользователь увидит «No photos left».
-> Вместо функции `generate_caption` можно передать обычную строку или лямбда-функцию
 
-Если ссылки нужно получать из сети, делайте запрос асинхронно (например, через `aiohttp`). Блокирующий `requests` в `next_handler` замораживает весь юзербот.
+Докстринг (без строк с `@`) — описание команды. Пустой запрос `@бот` показывает список инлайн-команд, доступных этому пользователю. Их же показывает `.help` модуля.
 
-## Обработка нажатий (вариант 1)
-Есть несколько вариантов обработки нажатий. Если ты хочешь, чтобы кнопка жила **бесконечное** количество времени, ты можешь использовать опцию `data`.
+Кнопки к своему результату можно собрать из тех же словарей через `self.inline._generate_markup(rows)` (так делает `geek_info.py`). Работают только кнопки `url` и `data`: кнопки `callback` и `input` без формы никуда не ведут.
+
+## Сообщения боту
+
+Метод `aiogram_watcher(self, message)` получает каждое сообщение, которое пишут боту в личку (`aiogram.types.Message`). Так `geek_info.py` отвечает на `/start`. Сообщения, пришедшие до запуска бота, отсекайте сравнением `message.date.timestamp()` с `self.inline.started_at`.
+
+Сам бот — `self.inline.bot` (`aiogram.Bot`). Через него можно писать от имени бота, например владельцу в личку:
+
 ```python
-chat_id = 123123
-user_id = 321321
-...
-reply_markup=[
-    [
-        {
-            "text": "Unban",
-            "data": f"ub/{chat_id}/{user_id}",
-        }
-    ]
-],
-...
-```
-В такие кнопки нельзя передавать функцию, поэтому нажатия на них нужно обрабатывать вручную. Пример обработчика:
-```python
-async def actions_callback_handler(self, call: CallbackQuery) -> None:
-    """
-        Handles unmute\\unban button clicks
-        @allow: all
-    """
-    if not re.match(r"[fbmudw]{1,3}\/[-0-9]+\/[-#0-9]+", call.data):
-        return
-```
-Вместо проверки регулярным выражением, ты можешь проверять вручную. Например:
-```python
-if call.data.split("/")[0] not in {'ub', 'un', 'ufm'}:
-    return
-```
-В таком случае, пайлоад должен иметь вид:
-```
-ub/...
-un/...
-ufm/...
+me = await self._client.get_me()
+await self.inline.bot.send_message(chat_id=me.id, text="Готово")
 ```
 
-### Права на обработчики: `@allow` и `@restrict`
-Обработчики `*_callback_handler` и `*_inline_handler` по умолчанию доступны только владельцам (`owner`). Остальным доступ выдаётся строками в докстринге:
-- `@allow: <правило>` - разрешить;
-- `@restrict: <правило>` - запретить. Запрет сильнее разрешения: `@allow: all` вместе с `@restrict: 123` пустит всех, кроме `123`. Владельцев ограничить нельзя.
-
-Правило - это группы `all`, `sudo`, `support` и ID пользователей через любой разделитель. ID сравниваются целиком: `@allow: 659800858` не пускает пользователя `6598`.
-```python
-async def vote_callback_handler(self, call: CallbackQuery) -> None:
-    """
-    Handles poll votes
-    @allow: all
-    @restrict: 111111, 222222
-    """
-```
-> До **GeekTG 3.2.0** `@restrict` по ошибке тоже разрешал доступ, а ID искались подстрокой.
-## Обработка нажатий (вариант 2)
-В случае, если ты передаешь в кнопку `callback` тебе не нужно вручную создавать **валидатор пайлоада**.
-
-Пример, в котором в обработчик передается один позиционный аргумент:
-```python
-async def _process_click_ai(self, call: CallbackQuery, arg1: str) -> None:
-    # Do some stuff
-```
-В этом случае в `call` доступно еще несколько атрибутов у аргумента `call`:
-```python
-await call.unload()  # Unload form from memory
-
-await call.delete()  # Unload form from memory and delete message
-
-await call.edit(
-    text="Some new text",
-    reply_markup=[
-        [
-            {
-                "text": "New Button",
-                "url": "https://ya.ru"
-            }
-        ]
-    ],  # optional: Change buttons in message. If not specified, buttons will be removed
-    disable_web_page_preview=True,  # optional: Disable link preview
-    always_allow=[659800858],  # optional: Change allowed users
-    force_me=False,  # optional: Change button privacy mode
-)
-
-call.form  # optional: Contains info about form
-```
-> ⚠️ **Эти атрибуты недоступны в обычном обработчике.** В этом случае нужно пользоваться средствами aiogram и редактировать сообщение вручную, используя `await self.inline.bot.edit_message_text(inline_message_id=call.inline_message_id, text=...)` (только именованные аргументы)!
-
-## Inline команды (@bot ...)
-Для обработки инлайн команд GeekTG использует обработчики, созданные по шаблону, наподобие командам.
-```python
-from ..inline import GeekInlineQuery
-
-async def <name>_inline_handler(self, query: GeekInlineQuery) -> None:
-    # Process request
-```
-Внутри объекта query доступен атрибут args, который содержит в себе текст, указанный после команды (@bot <name> **some text here**)
-
-Отвечать на этот запрос необходимо так же, как и в `aiogram`. Для подробной информации, читай **их документацию**.
-
-Для примера привожу кусок кода из `inline.py`, отвечающий за вывод всех доступных команд:
-```python
-from aiogram.types import (
-    InlineQueryResultArticle,
-    InputTextMessageContent,
-    LinkPreviewOptions,
-)
-
-await query.answer(
-    [
-        InlineQueryResultArticle(
-            id=rand(20),
-            title="Show available inline commands",
-            description=f"You have {icmds} available commands",
-            input_message_content=InputTextMessageContent(
-                message_text=itext,
-                parse_mode="HTML",
-                link_preview_options=LinkPreviewOptions(is_disabled=True),
-            ),
-            thumbnail_url="https://img.icons8.com/fluency/50/000000/info-squared.png",
-            thumbnail_width=128,
-            thumbnail_height=128,
-        )
-    ],
-    cache_time=0,
-)
-```
-В каждом из таких ответов необходимо указывать идентификатор. Чтобы не усложнять жизнь, можно импортировать генератор из встроенного модуля:
-```python
-from ..inline import rand
-```
-Затем можно указывать rand(20) в значении атрибута id
-
-
+Пользователь должен хотя бы раз запустить бота, иначе Telegram не даст боту ему написать.
