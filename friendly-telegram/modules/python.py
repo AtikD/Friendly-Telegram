@@ -48,9 +48,7 @@ class PythonMod(loader.Module):
             "⚠️ <b>The code uses </b><code>db</code><b>. "
             "Core modules already control everything you need</b>\n\n"
             "<i>Wrong changes to the database may <b><u>crash</u></b> your userbot "
-            "or even make it <b><u>unusable</u></b>!</i>\n\n"
-            "<i>If you get errors after allowing this option "
-            "<b><u>you will not get any help in support chat</u></b>!</i>"
+            "or even make it <b><u>unusable</u></b>!</i>"
         ),
         "p_title": "Run Python",
         "p_code": "Code",
@@ -90,9 +88,7 @@ class PythonMod(loader.Module):
             "⚠️ <b>Код обращается к </b><code>db</code><b>. "
             "Всё нужное уже настраивается встроенными модулями</b>\n\n"
             "<i>Неверные изменения базы могут <b><u>сломать</u></b> юзербот "
-            "или сделать его <b><u>непригодным</u></b>!</i>\n\n"
-            "<i>Если после этого что-то сломается, "
-            "<b><u>в чате поддержки не помогут</u></b>!</i>"
+            "или сделать его <b><u>непригодным</u></b>!</i>"
         ),
     }
 

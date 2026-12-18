@@ -16,7 +16,6 @@ import re
 from .. import loader, utils, main
 from ..inline import handler_doc
 from ..miniapp import ui
-from telethon.tl.functions.channels import JoinChannelRequest
 import logging
 
 from telethon.tl.types import Message
@@ -52,7 +51,6 @@ class HelpMod(loader.Module):
         "hidden_now": "👀 <b>Hidden now:</b> {}",
         "hidden_mod": "🙈 <b>Hidden:</b> {}",
         "shown_mod": "👀 <b>Shown again:</b> {}",
-        "joined": "👩‍💼 <b>Joined the</b> <a href='https://t.me/GeekTGChat'>support chat</a>",
         "partial_access": "\n<i>Only the commands available to you are listed</i>",
         "p_shown": "Shown in .help",
         "p_shown_note": "A hidden module still works, it is only left out of the list, like .helphide",
@@ -65,7 +63,6 @@ class HelpMod(loader.Module):
             "-f - вместе со скрытыми модулями"
         ),
         "_cmd_doc_helphide": "<модули> - Скрыть модули из списка или вернуть их\nНесколько модулей - через пробел",
-        "_cmd_doc_support": "Вступить в чат поддержки GeekTG",
         "not_found": "🚫 <b>Ничего не найдено:</b> <code>{}</code>",
         "maybe": "\n🔍 <b>Возможно, вы искали:</b> {}",
         "header": "📖 <b>Модулей: {}, команд: {}</b>",
@@ -82,7 +79,6 @@ class HelpMod(loader.Module):
         "hidden_now": "👀 <b>Сейчас скрыты:</b> {}",
         "hidden_mod": "🙈 <b>Скрыто:</b> {}",
         "shown_mod": "👀 <b>Снова видно:</b> {}",
-        "joined": "👩‍💼 <b>Вступил в</b> <a href='https://t.me/GeekTGChat'>чат поддержки</a>",
         "partial_access": "\n<i>Показаны только доступные вам команды</i>",
         "p_shown": "Показывать в .help",
         "p_shown_note": "Скрытый модуль продолжает работать, его просто нет в списке, как в .helphide",
@@ -362,23 +358,6 @@ class HelpMod(loader.Module):
                     return
 
         await utils.answer(message, self._search(query, available))
-
-    async def supportcmd(self, message):
-        """Joins the support GeekTG chat"""
-        # Undecorated, so the dispatcher already limits it to OWNER|SUDO
-        await self._client(JoinChannelRequest("https://t.me/GeekTGChat"))
-
-        try:
-            await self.inline.form(
-                self.strings("joined", message),
-                reply_markup=[
-                    [{"text": "👩‍💼 Chat", "url": "https://t.me/GeekTGChat"}]
-                ],
-                ttl=10,
-                message=message,
-            )
-        except Exception:
-            await utils.answer(message, self.strings("joined", message))
 
     async def client_ready(self, client, db) -> None:
         self._client = client
