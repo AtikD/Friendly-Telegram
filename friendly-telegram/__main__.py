@@ -27,6 +27,10 @@ import os
 if os.name == "posix":
     os.umask(0o077)
 
+# A private or missing repo makes git ask for a login. Nobody can answer it
+# (no TTY in a service or a container), so fail at once with a clear error
+os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
+
 # By the uid: a user without a passwd entry (a container) has no name
 if os.name == "posix" and os.geteuid() == 0 and "--root" not in sys.argv:
     print("!" * 30)

@@ -64,6 +64,10 @@ class UpdaterMod(loader.Module):
             "🚫 <b>Update failed: can't pull from git.</b>\n"
             "<code>{}</code>"
         ),
+        "no_access": (
+            "🔒 <b>No access to the repository</b> <code>{}</code>\n"
+            "It is private or gone, or this copy has no SSH key or token for it."
+        ),
         "deps_failed": (
             "⚠️ <b>Code is updated, but dependencies were not installed.</b>\n"
             "Run <code>uv sync --frozen --inexact --no-dev --extra speedups</code> "
@@ -78,6 +82,10 @@ class UpdaterMod(loader.Module):
         "p_latest": "You have the latest version",
         "p_behind": "New commits: {}. Update on the Status tab",
         "p_check_failed": "Can't check: {}",
+        "p_no_access": (
+            "No access to the repository {}: it is private or gone, "
+            "or this copy has no SSH key or token for it"
+        ),
         "p_note": "Restart and update are on the Status tab: the panel reopens after them",
     }
 
@@ -102,6 +110,10 @@ class UpdaterMod(loader.Module):
             "🚫 <b>Не удалось обновиться: ошибка git pull.</b>\n"
             "<code>{}</code>"
         ),
+        "no_access": (
+            "🔒 <b>Нет доступа к репозиторию</b> <code>{}</code>\n"
+            "Он приватный или удалён, либо у этой копии нет SSH-ключа или токена."
+        ),
         "deps_failed": (
             "⚠️ <b>Код обновлён, но зависимости не установились.</b>\n"
             "Выполните <code>uv sync --frozen --inexact --no-dev --extra speedups</code> "
@@ -116,6 +128,10 @@ class UpdaterMod(loader.Module):
         "p_latest": "У вас последняя версия",
         "p_behind": "Новых коммитов: {}. Обновить можно на вкладке «Статус»",
         "p_check_failed": "Не удалось проверить: {}",
+        "p_no_access": (
+            "Нет доступа к репозиторию {}: он приватный или удалён, "
+            "либо у этой копии нет SSH-ключа или токена"
+        ),
         "p_note": "Перезапуск и обновление — на вкладке «Статус»: панель после них откроется заново",
     }
 
@@ -157,6 +173,8 @@ class UpdaterMod(loader.Module):
         try:
             count = await utils.run_sync(behind)
         except Exception as e:
+            if utils.git_no_access(e):
+                raise ui.UIError(self.strings("p_no_access").format(self._origin_url() or "origin"))
             raise ui.UIError(self.strings("p_check_failed").format(e))
 
         return self.strings("p_behind").format(count) if count else self.strings("p_latest")
@@ -215,10 +233,7 @@ class UpdaterMod(loader.Module):
         try:
             req_update = await self.download_common()
         except GitCommandError as e:
-            await utils.answer(
-                message,
-                self.strings("update_failed", message).format(utils.escape_html(str(e).strip())),
-            )
+            await utils.answer(message, self._git_failed(e, message))
             return
 
         # Now, not in the next `.update`: it won't see these changes anymore
@@ -227,6 +242,14 @@ class UpdaterMod(loader.Module):
             return
 
         await utils.answer(message, self.strings("downloaded", message))
+
+    def _git_failed(self, error: GitCommandError, message: Message) -> str:
+        """Chat text for a failed pull"""
+        if utils.git_no_access(error):
+            return self.strings("no_access", message).format(
+                utils.escape_html(self._origin_url() or "origin")
+            )
+        return self.strings("update_failed", message).format(utils.escape_html(str(error).strip()))
 
     async def download_common(self) -> bool:
         """Pull updates from git. Returns `True` if dependencies changed"""
@@ -295,15 +318,11 @@ class UpdaterMod(loader.Module):
         try:
             req_update = await self.download_common()
         except GitCommandError as e:
-            if not hard:
+            # Without access a reset won't help, and it would drop local changes
+            if not hard and not utils.git_no_access(e):
                 return await self.updatecmd(msgs[0], True)
 
-            return await utils.answer(
-                msgs,
-                self.strings("update_failed", message).format(
-                    utils.escape_html(str(e).strip())
-                ),
-            )
+            return await utils.answer(msgs, self._git_failed(e, message))
 
         try:
             message = (await utils.answer(msgs, self.strings("installing", message)))[0]

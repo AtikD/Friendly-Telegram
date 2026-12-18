@@ -116,6 +116,11 @@ MINIAPP_DB = "friendly-telegram.miniapp"
 # Errors the panel shows as is: English templates (`ApiError` and
 # `ui.UIError` messages) and their translations. Texts of modules are
 # translated by the modules and aren't listed here
+NO_REPO_ACCESS = (
+    "No access to the repository: it is private or gone, "
+    "or this copy has no SSH key or token for it"
+)
+
 ERRORS = {
     "ru": {
         "Init data expired, reopen the app": "Данные входа устарели, откройте панель заново",
@@ -124,6 +129,10 @@ ERRORS = {
         "Open the panel from Telegram": "Откройте панель из Telegram",
         "Language must be one of: {languages}": "Язык должен быть одним из: {languages}",
         "Updater module is not loaded": "Модуль обновления не загружен",
+        NO_REPO_ACCESS: (
+            "Нет доступа к репозиторию: он приватный или удалён, "
+            "либо у этой копии нет SSH-ключа или токена"
+        ),
         "Module {name} not found": "Модуль {name} не найден",
         "Loader module is not loaded": "Модуль загрузки не загружен",
         "Module name or url is required": "Укажите имя или ссылку модуля",
@@ -734,7 +743,12 @@ class MiniApp:
                 for c in main.commits_behind(repo)
             ]
 
-        commits = await utils.run_sync(check)
+        try:
+            commits = await utils.run_sync(check)
+        except Exception as e:
+            if utils.git_no_access(e):
+                raise ApiError(502, NO_REPO_ACCESS)
+            raise
         return web.json_response({"behind": len(commits), "commits": commits[:20]})
 
     async def _run_updater(self, account, text, action):

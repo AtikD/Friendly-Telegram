@@ -157,6 +157,24 @@ def _git_info():
     return ver, f"{REPO_URL}/commit/{ver}" if ver else ""
 
 
+# What git says when `origin` can't be read without credentials: the repo is
+# private, gone, or the SSH key / token is missing
+_GIT_NO_ACCESS = (
+    "could not read username",
+    "terminal prompts disabled",
+    "authentication failed",
+    "repository not found",
+    "permission denied (publickey)",
+    "the requested url returned error: 403",
+)
+
+
+def git_no_access(error: Exception) -> bool:
+    """`True` if a git error means no access to `origin`"""
+    text = str(getattr(error, "stderr", "") or error).lower()
+    return any(marker in text for marker in _GIT_NO_ACCESS)
+
+
 def get_git_info():
     """[commit hash, link to it] of the running build. Cached: an update
     always restarts the process"""
