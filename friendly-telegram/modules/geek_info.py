@@ -86,6 +86,7 @@ class GeekInfoMod(loader.Module):
     strings_ru = {
         "_cls_doc": "Информация о юзерботе",
         "_cmd_doc_info": "Отправить информацию о юзерботе",
+        "_bot_doc_start": "Меню юзербота",
         "_custom_msg_doc": "Своё сообщение, ключи: {owner}, {version}, {build}, {upd}, {platform}",
         "_custom_button_doc": "Свои кнопки.",
         "_photo_url_doc": "Своё фото для карточки.",
@@ -163,7 +164,7 @@ class GeekInfoMod(loader.Module):
             "",  # empty: default message; a string, so the panel shows a text field
             lambda: self.strings("_custom_msg_doc"),
             "custom_buttons",
-            {"text": "🤵‍♀️ Support chat", "url": "https://t.me/GeekTGChat"},
+            {"text": "💻 Source code", "url": utils.REPO_URL},
             lambda: self.strings("_custom_button_doc"),
             "photo_url",
             "https://i.imgur.com/6FKsFcM.png",
@@ -339,16 +340,11 @@ class GeekInfoMod(loader.Module):
         await message.answer(self.strings("page"), reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]))
         return True
 
-    async def aiogram_watcher(self, message: AiogramMessage) -> None:
-        """Answer /start in the bot with the userbot menu"""
-        if not getattr(self, "_me", None) or not message.text or not message.from_user:
+    async def start_bot_command(self, message: AiogramMessage) -> None:
+        """Userbot menu
+        @allow: all"""
+        if not getattr(self, "_me", None):
             return  # Polling starts before `client_ready`
-
-        if message.text.split(maxsplit=1)[0].split("@")[0] != "/start":
-            return
-
-        if message.date.timestamp() < self.inline.started_at:
-            return  # Sent before polling, e.g. the userbot's own /start on startup
 
         payload = message.text.split(maxsplit=1)[1:]
         if payload and await self._start_page(message, payload[0].strip()):

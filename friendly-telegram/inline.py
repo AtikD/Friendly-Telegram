@@ -30,6 +30,9 @@ from aiogram.exceptions import (
 )
 from aiogram.methods import AnswerCallbackQuery, GetUpdates
 from aiogram.types import (
+    BotCommand,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
     CallbackQuery,
     ChosenInlineResult,
     InlineKeyboardButton,
@@ -383,6 +386,12 @@ class InlineManager:
         self._dp = None
         self._task = None
         self._cleaner_task = None
+        self._commands_task = None
+        # Command lists set with setMyCommands: `None` (everyone) or user id ->
+        # tuple of (command, description). Failed ones are kept too, so they
+        # are retried only when the list changes or the user writes to the bot
+        self._bot_commands_set = {}
+        self._bot_commands_failed = set()
         self._revoking = False
         self._transfer_handler_added = False
 
@@ -457,6 +466,151 @@ class InlineManager:
                 return False
 
         return allow
+
+    # ------------------------------------------------------------ bot commands
+
+    def _bot_command_handlers(self) -> dict:
+        """Command name -> `<name>_bot_command` method of a loaded module. The
+        first module with the name wins"""
+        handlers = {}
+        for mod in self._allmodules.modules:
+            for name, func in getattr(mod, "bot_commands", {}).items():
+                handlers.setdefault(name, func)
+
+        return handlers
+
+    @staticmethod
+    def _bot_command_description(name: str, func: Any) -> str:
+        """`_bot_doc_<name>` of the module's strings (translated), else the
+        first line of the docstring without `@` lines"""
+        text = ""
+        strings = getattr(getattr(func, "__self__", None), "strings", None)
+        if callable(strings):
+            try:
+                text = strings(f"_bot_doc_{name}")
+            except KeyError:
+                pass
+
+        text = (text or handler_doc(func)).strip().split("\n")[0].strip()
+        return text[:256] or name
+
+    def _bot_commands_plan(self) -> dict:
+        """Command lists to set: `None` -> everyone, user id -> that user. A
+        user gets an own list only if it differs from everyone's one. Users are
+        the owners, sudo, support and ids named in `@allow:`/`@restrict:`"""
+        handlers = self._bot_command_handlers()
+        # /start first, as Telegram shows the list in this order
+        names = sorted(handlers, key=lambda name: (name != "start", name))
+        owners = self._owners()
+
+        def allowed(user, owners_):
+            return tuple(
+                (name, self._bot_command_description(name, handlers[name]))
+                for name in names
+                if self.check_inline_security(handlers[name], user, owners_)
+            )[:100]  # Telegram's limit
+
+        everyone = allowed(0, [])
+        security = self._client.dispatcher.security
+        users = set(owners) | set(security._sudo) | set(security._support)  # skipcq: PYL-W0212
+        for func in handlers.values():
+            for line in (inspect.getdoc(func) or "").splitlines():
+                if line.strip().startswith(("@allow:", "@restrict:")):
+                    users.update(int(i) for i in re.findall(r"\d+", line))
+
+        plan = {None: everyone}
+        for user in users:
+            if user and (commands := allowed(user, owners)) != everyone:
+                plan[user] = commands
+
+        return plan
+
+    async def _set_bot_commands(self, user: Union[int, None], commands: tuple) -> bool:
+        """setMyCommands for everyone (`user` is `None`) or one user; an empty
+        list removes the user's own list. `False` if Telegram refused"""
+        scope = BotCommandScopeDefault() if user is None else BotCommandScopeChat(chat_id=user)
+        try:
+            if commands:
+                await self.bot.set_my_commands(
+                    [BotCommand(command=name, description=text) for name, text in commands],
+                    scope=scope,
+                )
+            else:
+                await self.bot.delete_my_commands(scope=scope)
+        except TelegramBadRequest as e:
+            # Mostly "chat not found": the user hasn't started the bot yet
+            logger.debug(f"Can't set bot commands for {user}: {e}")
+            return False
+
+        return True
+
+    async def sync_bot_commands(self) -> None:
+        """Make the bot's command menus match the commands each user may run.
+        Only changed lists are sent to Telegram"""
+        if self.bot is None:
+            return
+
+        plan = self._bot_commands_plan()
+        # Users with an own list from the previous runs: dropped ones go back
+        # to everyone's list
+        saved = set(self._db.get("geektg.inline", "bot_command_users", []))
+        for user in (saved | set(self._bot_commands_set)) - set(plan):
+            if user is not None:
+                await self._set_bot_commands(user, ())
+                self._bot_commands_set.pop(user, None)
+                self._bot_commands_failed.discard(user)
+
+        for user, commands in plan.items():
+            if self._bot_commands_set.get(user) == commands:
+                continue
+
+            if await self._set_bot_commands(user, commands):
+                self._bot_commands_failed.discard(user)
+            else:
+                self._bot_commands_failed.add(user)
+
+            self._bot_commands_set[user] = commands
+
+        users = sorted(user for user in plan if user is not None)
+        if users != sorted(saved):
+            self._db.set("geektg.inline", "bot_command_users", users)
+
+    async def _bot_commands_loop(self) -> None:
+        """Roles, modules and the language change at any moment, so the
+        command menus are checked periodically. The first check waits for
+        the modules to start"""
+        while True:
+            await asyncio.sleep(15)
+            try:
+                await self.sync_bot_commands()
+            except Exception:
+                logger.exception("Can't set the bot's commands")
+
+            await asyncio.sleep(15)
+
+    async def _run_bot_command(self, message: AiogramMessage) -> None:
+        """Run `<name>_bot_command` of a module for `/name` in the bot's PM,
+        if the sender may run it (as inline handlers: owners always, others by
+        `@allow:`/`@restrict:` in the docstring)"""
+        text = message.text or ""
+        if not text.startswith("/") or message.from_user is None:
+            return
+
+        if message.date.timestamp() < self.started_at:
+            return  # Sent before polling, e.g. the userbot's own /start on startup
+
+        name, _, mention = text.split(maxsplit=1)[0][1:].partition("@")
+        if mention and mention.lower() != (self.bot_username or "").lower():
+            return
+
+        func = self._bot_command_handlers().get(name.lower())
+        if func is None or not self.check_inline_security(func, message.from_user.id):
+            return
+
+        try:
+            await func(message)
+        except Exception:
+            logger.exception(f"Error in the bot command /{name}")
 
     async def _botfather_step(self, conv, text: str = None, file: str = None) -> Any:
         """Send message to BotFather, wait for response and clean both up"""
@@ -822,6 +976,8 @@ class InlineManager:
             )
         )
         self._cleaner_task = asyncio.ensure_future(self._cleaner())
+        self._bot_commands_set, self._bot_commands_failed = {}, set()
+        self._commands_task = asyncio.ensure_future(self._bot_commands_loop())
 
         if not self._transfer_handler_added:
             self._client.add_event_handler(
@@ -845,6 +1001,13 @@ class InlineManager:
         if message.chat.type != "private":
             return
 
+        if message.from_user is not None and message.from_user.id in self._bot_commands_failed:
+            # The user has started the bot: their own command list can be set now
+            self._bot_commands_failed.discard(message.from_user.id)
+            self._bot_commands_set.pop(message.from_user.id, None)
+
+        await self._run_bot_command(message)
+
         for mod in self._allmodules.modules:
             if not hasattr(mod, "aiogram_watcher"):
                 continue
@@ -861,7 +1024,7 @@ class InlineManager:
             except RuntimeError:
                 pass  # Polling is not started
 
-        for task in (self._task, self._cleaner_task):
+        for task in (self._task, self._cleaner_task, self._commands_task):
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
 

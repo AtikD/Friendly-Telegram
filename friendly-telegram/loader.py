@@ -27,6 +27,7 @@ import importlib.util
 import inspect
 import logging
 import os
+import re
 import shutil
 import sys
 import json
@@ -285,6 +286,21 @@ def get_inline_handlers(mod):
         if callable(getattr(mod, method_name))
         and len(method_name) > 15
         and method_name[-15:] == "_inline_handler"
+    }
+
+
+BOT_COMMAND_RE = re.compile(r"[a-z0-9_]{1,32}")
+
+
+def get_bot_commands(mod):
+    """Introspect the module to get commands of the inline bot:
+    `<name>_bot_command` methods, `<name>` as Telegram allows it"""
+    return {
+        method_name[:-12]: getattr(mod, method_name)
+        for method_name in dir(mod)
+        if callable(getattr(mod, method_name))
+        and method_name.endswith("_bot_command")
+        and BOT_COMMAND_RE.fullmatch(method_name[:-12])
     }
 
 
@@ -666,6 +682,9 @@ class Modules:
 
         if not hasattr(mod, "callback_handlers"):
             mod.callback_handlers = get_callback_handlers(mod)
+
+        if not hasattr(mod, "bot_commands"):
+            mod.bot_commands = get_bot_commands(mod)
 
         if mod not in self.modules:
             return False  # replaced or unloaded while starting
