@@ -59,11 +59,6 @@ class UpdaterMod(loader.Module):
         "source": "ℹ️ <b>Read the source code from</b> <a href='{}'>here</a>",
         "restarting_caption": "🔄 <b>Restarting...</b>",
         "downloading": "🔄 <b>Downloading updates...</b>",
-        "downloaded": (
-            "✅ <b>Downloaded successfully.\n"
-            "Please type</b> "
-            "<code>.restart</code> <b>to restart the bot.</b>"
-        ),
         "installing": "🔁 <b>Installing updates...</b>",
         "success": "✅ <b>Restart successful!</b>",
         "started": "🟢 <b>Userbot started</b>\nVersion <code>{}</code>",
@@ -105,7 +100,6 @@ class UpdaterMod(loader.Module):
     strings_ru = {
         "_cls_doc": "Обновление и перезапуск",
         "_cmd_doc_restart": "Перезапустить юзербота",
-        "_cmd_doc_download": "Скачать обновление без перезапуска",
         "_cmd_doc_update": "Скачать обновление и перезапустить юзербота",
         "_cmd_doc_source": "Ссылка на исходный код",
         "success": "✅ <b>Перезапуск выполнен!</b>",
@@ -115,10 +109,6 @@ class UpdaterMod(loader.Module):
         "downloading": "🔄 <b>Загружаю обновления...</b>",
         "installing": "🔁 <b>Устанавливаю обновления...</b>",
         "source": "ℹ️ <b>Исходный код</b> <a href='{}'>здесь</a>",
-        "downloaded": (
-            "✅ <b>Обновление скачано.\n"
-            "Для перезапуска отправьте</b> <code>.restart</code>"
-        ),
         "update_failed": (
             "🚫 <b>Не удалось обновиться: ошибка git pull.</b>\n"
             "<code>{}</code>"
@@ -243,23 +233,6 @@ class UpdaterMod(loader.Module):
             if client is not message.client:
                 await client.disconnect()
         await message.client.disconnect()
-
-    @loader.owner
-    async def downloadcmd(self, message: Message) -> None:
-        """Downloads userbot updates without a restart"""
-        message = await utils.answer(message, self.strings("downloading", message))
-        try:
-            req_update = await self.download_common(message[0])
-        except GitCommandError as e:
-            await utils.answer(message, self._git_failed(e, message))
-            return
-
-        # Now, not in the next `.update`: it won't see these changes anymore
-        if req_update and not await self.req_common():
-            await utils.answer(message, self.strings("deps_failed", message))
-            return
-
-        await utils.answer(message, self.strings("downloaded", message))
 
     def _git_failed(self, error: GitCommandError, message: Message) -> str:
         """Chat text for a failed pull"""
