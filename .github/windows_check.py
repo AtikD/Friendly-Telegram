@@ -91,6 +91,13 @@ async def watch():
 
 check("clients disconnect when the launcher exits", asyncio.run(watch()))
 
+# run.ps1 starts the userbot with `< NUL`: isatty() is True for NUL, but no
+# one can answer there, so the userbot must not ask (exit 78 instead)
+probe = "import importlib; print(importlib.import_module('friendly-telegram.main').has_console())"
+with open(os.devnull) as nul:
+    out = subprocess.run([sys.executable, "-c", probe], stdin=nul, capture_output=True, text=True)
+check(f"NUL is not a console (got {out.stdout.strip() or out.stderr.strip()[-200:]})", out.stdout.strip() == "False")
+
 if failed:
     sys.exit(f"Failed: {failed}")
 print("ALL OK")

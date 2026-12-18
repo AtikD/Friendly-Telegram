@@ -33,10 +33,10 @@ from . import utils
 
 
 def _safe_input(*args, **kwargs):
-    """`input()`, where Ctrl+C means "cancel" (`None`)"""
+    """`input()`, where Ctrl+C and the end of the input mean "cancel" (`None`)"""
     try:
         return input(*args, **kwargs)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         print()
         return None
 
@@ -90,7 +90,8 @@ else:
 
 def run(data_root):
     """Ask for the API id and hash and save them to `api_token.txt`.
-    Returns whether they were saved"""
+    Returns True if saved, False if they were wrong (asked again), None if
+    cancelled"""
     DIALOG.set_background_title("Userbot Configuration")
     return api_config(data_root)
 
@@ -99,14 +100,16 @@ def api_config(data_root):
     """Request API config from user and set"""
     code, hash_value = DIALOG.inputbox("Enter your API Hash")
     if code != DIALOG.OK:
-        return False
+        return None
 
     if len(hash_value) != 32 or any(it not in string.hexdigits for it in hash_value):
         DIALOG.msgbox("Invalid hash")
         return False
 
     code, id_value = DIALOG.inputbox("Enter your API ID")
-    if code != DIALOG.OK or not id_value or any(it not in string.digits for it in id_value):
+    if code != DIALOG.OK:
+        return None
+    if not id_value or any(it not in string.digits for it in id_value):
         DIALOG.msgbox("Invalid ID")
         return False
 

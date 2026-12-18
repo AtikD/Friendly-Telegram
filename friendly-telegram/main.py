@@ -55,6 +55,26 @@ BASE_DIR = os.path.dirname(utils.get_base_dir())
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
 
+def has_console():
+    """Can someone answer `input()`: stdin is a terminal. On Windows
+    `isatty()` is True for NUL too (a character device, run.ps1 starts the
+    userbot with `< NUL`), so there it must be a real console"""
+    try:
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+        if os.name != "nt":
+            return True
+
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_uint32()
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def run_config(data_root):
     """Ask for the API id and hash in the console (configurator.py)"""
     from . import configurator
@@ -295,7 +315,8 @@ def bad_api_token(arguments, interactive):
     if not interactive:
         need_login("Telegram rejected the API id/hash")
 
-    run_config(arguments.data_root)
+    if run_config(arguments.data_root) is None:
+        need_login("Telegram rejected the API id/hash")
 
 
 def install_stop_handlers(loop, clients):
@@ -376,16 +397,16 @@ def main():  # noqa: C901
     api_token = get_api_token(arguments, arguments.default_app)
     proxy, conn = get_proxy(arguments)
 
-    interactive = sys.stdin.isatty()
+    interactive = has_console()
 
     while api_token is None:
         if arguments.no_auth:
             return
 
-        if not interactive:
+        # None: cancelled, or the input ended (no one is there to answer)
+        if not interactive or run_config(arguments.data_root) is None:
             need_login("API ID and hash are not set")
 
-        run_config(arguments.data_root)
         api_token = get_api_token(arguments)
 
     if authtoken:
