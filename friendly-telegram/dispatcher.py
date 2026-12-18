@@ -43,18 +43,6 @@ def _decrement_ratelimit(delay, data, key, severity):
     asyncio.get_running_loop().call_later(delay, inner)
 
 
-def _censor(message):
-    """`utils.censor` once per message: both handlers get the same object"""
-    if not getattr(message, "_ftg_censored", False):
-        utils.censor(message)
-        try:
-            message._ftg_censored = True
-        except AttributeError:
-            pass
-
-    return message
-
-
 def _split_grep(text):
     """Split `<command> | grep <pattern> [-v <excluded>]` (or `| grep -v
     <excluded>`) into (command, found, pattern, excluded). The last `| grep`
@@ -193,7 +181,7 @@ class CommandDispatcher:
         # The command is handled before watchers, which get the same message
         # object (`handle_incoming`), so change only a copy: text, entities
         # and `edit`/`reply` (grep) of the original stay untouched
-        message = copy.copy(_censor(event.message))
+        message = copy.copy(event.message)
         if message.entities:
             message.entities = [copy.copy(ent) for ent in message.entities]
 
@@ -276,12 +264,15 @@ class CommandDispatcher:
             if not await self.security.check(message, func):
                 return
 
-            if message.is_channel and message.is_group:
-                my_id = (await message.client.get_me(True)).user_id
-                chat = await message.get_chat()
-                if (chat.title or "").startswith(f"friendly-{my_id}-"):
-                    logging.warning("Ignoring message in datachat")
-                    return
+            # An alias or `cmd@name` is replaced by the command's real name
+            # of another length: the formatting of the arguments moves too
+            shift = len(txt) - len(command)
+            if shift:
+                for ent in message.entities or ():
+                    if ent.offset >= len(command):
+                        ent.offset += shift
+                    elif ent.offset + ent.length > len(command):
+                        ent.length += shift
 
             message.message = txt + message.message[len(command) :]
 
@@ -405,7 +396,7 @@ class CommandDispatcher:
         """Handle all incoming messages"""
         # No log record for every message here and in `handle_deleted`: they
         # push errors out of the log buffer
-        message = _censor(getattr(event, "message", event))
+        message = getattr(event, "message", event)
         blacklist_chats = self._db.get(main.__name__, "blacklist_chats", [])
         whitelist_chats = self._db.get(main.__name__, "whitelist_chats", [])
         whitelist_modules = self._db.get(main.__name__, "whitelist_modules", [])

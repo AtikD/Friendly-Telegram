@@ -149,6 +149,42 @@ def handler_doc(func: Any) -> str:
     )
 
 
+# Texts the bot shows by itself (alerts of buttons, inline results), in the
+# userbot's language: `language` of the main module, set by `.setlang`
+TEXTS = {
+    "en": {
+        "message_deleted": "I should have edited some message, but it is deleted :(",
+        "error": "Error occurred",
+        "no_photos": "No photos left",
+        "not_allowed": "You are not allowed to press this button!",
+        "handler_error": "Error occurred while processing request. More info in logs",
+        "outdated": "This button is outdated",
+        "help_title": "Show available inline commands",
+        "help_count": "Available commands: {}",
+        "help_none": "😔 There are no available inline commands.",
+        "help_list": "<b>ℹ️ Available inline commands:</b>\n\n{}",
+        "input_hint": "⚠️ Please, do not remove identifier!",
+        "input_sent": "🔄 <b>Transferring value to userbot...</b>\n<i>This message will be deleted...</i>",
+        "gallery": "Gallery",
+    },
+    "ru": {
+        "message_deleted": "Нужно было изменить сообщение, но оно удалено :(",
+        "error": "Произошла ошибка",
+        "no_photos": "Фото больше нет",
+        "not_allowed": "Вам нельзя нажимать эту кнопку!",
+        "handler_error": "Ошибка при обработке запроса. Подробности в логах",
+        "outdated": "Эта кнопка устарела",
+        "help_title": "Показать доступные инлайн-команды",
+        "help_count": "Доступно команд: {}",
+        "help_none": "😔 Нет доступных инлайн-команд.",
+        "help_list": "<b>ℹ️ Доступные инлайн-команды:</b>\n\n{}",
+        "input_hint": "⚠️ Не удаляйте идентификатор!",
+        "input_sent": "🔄 <b>Передаю значение юзерботу...</b>\n<i>Это сообщение будет удалено...</i>",
+        "gallery": "Галерея",
+    },
+}
+
+
 def _bound_to(func: Any, modules: list) -> bool:
     """Is `func` (button callback, maybe wrapped in `functools.partial`)
     a method of one of `modules` or a function defined in their files"""
@@ -240,9 +276,7 @@ async def edit(
                 # Just remove preloader from user's button
                 await _silent_answer(query)
             elif "MESSAGE_ID_INVALID" in e.message or "not found" in e.message:
-                await _silent_answer(
-                    query, "I should have edited some message, but it is deleted :("
-                )
+                await _silent_answer(query, self._text("message_deleted"))
                 return
             else:
                 raise
@@ -273,11 +307,11 @@ async def custom_next_handler(
             )
     except Exception:
         logger.exception("Exception while trying to parse new photo")
-        await call.answer("Error occurred", show_alert=True)
+        await call.answer(self._text("error"), show_alert=True)
         return
 
     if not new_url:
-        await call.answer("No photos left", show_alert=True)
+        await call.answer(self._text("no_photos"), show_alert=True)
         return
 
     _caption = premium_emoji.normalize(caption() if callable(caption) else caption)
@@ -290,7 +324,7 @@ async def custom_next_handler(
         )
     except Exception:
         logger.exception("Exception while trying to edit media")
-        await call.answer("Error occurred", show_alert=True)
+        await call.answer(self._text("error"), show_alert=True)
         return
 
     await _silent_answer(call)  # Remove preloader from the button
@@ -325,33 +359,13 @@ async def unload(self: Any = None, form_uid: Any = None) -> bool:
     return self._drop_form(form_uid)
 
 
-async def answer(
-    text: str = None,
-    mod: Any = None,
-    message: AiogramMessage = None,
-    parse_mode: str = "HTML",
-    disable_web_page_preview: bool = True,
-    **kwargs,
-) -> bool:
-    """Send message to the chat of `message` via inline bot.
-    Kept for backward compatibility, in aiogram 3 `message.answer` works natively"""
-    try:
-        await mod.bot.send_message(
-            chat_id=message.chat.id,
-            text=text,
-            parse_mode=parse_mode,
-            link_preview_options=LinkPreviewOptions(
-                is_disabled=disable_web_page_preview
-            ),
-            **kwargs,
-        )
-    except Exception:
-        return False
-
-    return True
-
-
 class InlineManager:
+    def _text(self, key: str) -> str:
+        """Own text of the bot (`TEXTS`) in the userbot's language"""
+        preferred = self._db.get("friendly-telegram.main", "language", None) or []
+        code = str(preferred[0]).lower().replace("_", "-").split("-")[0] if preferred else "en"
+        return TEXTS.get(code, TEXTS["en"])[key]
+
     def __init__(self, client, db, allmodules) -> None:
         """Initialize InlineManager to create forms"""
         self._client = client
@@ -1130,19 +1144,14 @@ class InlineManager:
 
                 _help += f"🎹 <code>@{self.bot_username} {name}</code> - {doc}\n"
 
-        icmds = len(_help.splitlines()) or "no"
-        itext = (
-            "😔 There is no available inline commands."
-            if not _help
-            else f"<b>ℹ️ Available inline commands:</b>\n\n{_help}"
-        )
+        itext = self._text("help_list").format(_help) if _help else self._text("help_none")
 
         await inline_query.answer(
             [
                 InlineQueryResultArticle(
                     id=rand(20),
-                    title="Show available inline commands",
-                    description=f"You have {icmds} available commands",
+                    title=self._text("help_title"),
+                    description=self._text("help_count").format(len(_help.splitlines())),
                     input_message_content=InputTextMessageContent(
                         message_text=itext,
                         parse_mode="HTML",
@@ -1207,10 +1216,9 @@ class InlineManager:
                     InlineQueryResultArticle(
                         id=rand(20),
                         title=button["input"],
-                        description="⚠️ Please, do not remove identifier!",
+                        description=self._text("input_hint"),
                         input_message_content=InputTextMessageContent(
-                            message_text="🔄 <b>Transferring value to userbot...</b>\n"
-                            "<i>This message is gonna be deleted...</i>",
+                            message_text=self._text("input_sent"),
                             parse_mode="HTML",
                             link_preview_options=LinkPreviewOptions(
                                 is_disabled=True
@@ -1230,7 +1238,7 @@ class InlineManager:
             [
                 InlineQueryResultPhoto(
                     id=rand(20),
-                    title="Toss a coin",
+                    title=self._text("gallery"),
                     photo_url=gallery["photo_url"],
                     thumbnail_url=gallery["photo_url"],
                     caption=caption,
@@ -1317,7 +1325,7 @@ class InlineManager:
         if found:
             form_uid, form, button = found
             if not self._is_allowed(user, form, owners):
-                await _silent_answer(query, "You are not allowed to press this button!")
+                await _silent_answer(query, self._text("not_allowed"))
                 return
 
             try:
@@ -1330,14 +1338,14 @@ class InlineManager:
                 logger.exception("Error on running callback watcher!")
                 await _silent_answer(
                     query,
-                    "Error occurred while processing request. More info in logs",
+                    self._text("handler_error"),
                     show_alert=True,
                 )
                 return
 
         if query.data in self._custom_map:
             if not self._is_allowed(user, self._custom_map[query.data], owners):
-                await _silent_answer(query, "You are not allowed to press this button!")
+                await _silent_answer(query, self._text("not_allowed"))
                 return
 
             await self._custom_map[query.data]["handler"](query)
@@ -1350,13 +1358,13 @@ class InlineManager:
         if legacy_failed:
             await _silent_answer(
                 query,
-                "Error occurred while processing request. More info in logs",
+                self._text("handler_error"),
                 show_alert=True,
             )
         elif legacy_ran:
             await _silent_answer(query)  # A handler may have used it silently
         else:
-            await _silent_answer(query, "This button is outdated")
+            await _silent_answer(query, self._text("outdated"))
 
     async def _chosen_inline_handler(
         self, chosen_inline_query: ChosenInlineResult
@@ -1668,7 +1676,3 @@ class InlineManager:
         await self._delete_command(message)
 
         return gallery_uid
-
-
-if __name__ == "__main__":
-    raise Exception("This file must be called as a module")

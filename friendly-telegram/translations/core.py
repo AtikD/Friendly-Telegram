@@ -89,6 +89,9 @@ class Translator:
         return list(self._languages or [])
 
     def getkey(self, key, lang_code=None):
+        if not self._data:
+            return False  # no translation packs, the usual case
+
         locales = []
         for locale, strings in self._data.items():
             if key in strings:

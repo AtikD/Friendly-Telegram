@@ -7,8 +7,6 @@
     Modified by AtikD, 2026
 """
 
-# scope: inline
-
 from .. import loader, main, utils
 from ..miniapp import ui
 import asyncio
@@ -43,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 @loader.tds
 class GeekInfoMod(loader.Module):
-    """Show userbot info (geek3.1.0alpha+)"""
+    """Show userbot info"""
 
     strings = {
         "name": "GeekInfo",

@@ -7,8 +7,6 @@
     Modified by AtikD, 2026
 """
 
-# scope: inline_content
-
 import time
 
 import logging
@@ -21,7 +19,6 @@ from telethon.tl.functions.updates import GetStateRequest
 from typing import Union
 from telethon.tl.types import Message
 
-from telethon.errors.rpcerrorlist import ChatSendInlineForbiddenError
 
 import aiogram
 
@@ -41,7 +38,11 @@ class TestMod(loader.Module):
         "suspend_invalid_time": "🚫 <b>Invalid time to suspend</b>",
         "suspended": "🥶 <b>Bot suspended for</b> <code>{}</code> <b>seconds</b>",
         "results_ping": "⏱ <b>Ping:</b> <code>{}</code> <b>ms</b>",
-        "confidential":(
+        "btn_all": "👁 All",
+        "btn_cancel": "🚫 Cancel",
+        "btn_send_anyway": "📤 Send anyway",
+        "ping_checking": "<code>Ping checking...</code>",
+        "confidential": (
             "⚠️ <b>Log level </b><code>{}</code><b> "
             "may reveal your confidential info, be careful</b>"
         ),
@@ -67,6 +68,25 @@ class TestMod(loader.Module):
         "_cmd_doc_ping": "Проверить скорость ответа",
         "results_ping": "⏱ <b>Пинг:</b> <code>{}</code> <b>мс</b>",
         "suspended": "🥶 <b>Бот приостановлен на</b> <code>{}</code> <b>секунд</b>",
+        "set_loglevel": "🚫 <b>Укажите уровень логов числом или словом</b>",
+        "no_logs": "ℹ️ <b>На уровне {} логов нет.</b>",
+        "logs_caption": "🗞 Логи GeekTG, уровень {}",
+        "suspend_invalid_time": "🚫 <b>Неверное время приостановки</b>",
+        "btn_all": "👁 Все",
+        "btn_cancel": "🚫 Отмена",
+        "btn_send_anyway": "📤 Всё равно прислать",
+        "ping_checking": "<code>Проверяю пинг...</code>",
+        "confidential": (
+            "⚠️ <b>На уровне </b><code>{}</code><b> "
+            "в логах могут быть личные данные, будьте осторожны</b>"
+        ),
+        "confidential_text": (
+            "⚠️ <b>На уровне </b><code>{0}</code><b> "
+            "в логах могут быть личные данные, будьте осторожны</b>\n"
+            "<b>Чтобы всё равно получить их, отправьте </b>"
+            "<code>.logs {0} force_insecure</code>"
+        ),
+        "choose_loglevel": "💁‍♂️ <b>Выберите уровень логов</b>",
         "p_title": "Самопроверка",
         "p_ping": "Пинг до Telegram",
         "p_pong": "Пинг: {} мс",
@@ -162,12 +182,12 @@ class TestMod(loader.Module):
                                 "args": (False, 10),
                             },
                             {
-                                "text": "👁 All",
+                                "text": self.strings("btn_all"),
                                 "callback": self.logscmd,
                                 "args": (False, 0),
                             },
                         ],
-                        [{"text": "🚫 Cancel", "callback": self.cancel}],
+                        [{"text": self.strings("btn_cancel"), "callback": self.cancel}],
                     ],
                     message=message,
                 )
@@ -191,25 +211,24 @@ class TestMod(loader.Module):
             )
         ):
             if self.inline.init_complete:
-                try:
-                    cfg = {
-                        "text": self.strings("confidential").format(named_lvl),
-                        "reply_markup": [
-                            [
-                                {
-                                    "text": "📤 Send anyway",
-                                    "callback": self.logscmd,
-                                    "args": [True, lvl],
-                                },
-                                {"text": "🚫 Cancel", "callback": self.cancel},
-                            ]
-                        ],
-                    }
-                    if isinstance(message, Message):
-                        await self.inline.form(**cfg, message=message)
-                    else:
-                        await message.edit(**cfg)
-                except ChatSendInlineForbiddenError:
+                cfg = {
+                    "text": self.strings("confidential").format(named_lvl),
+                    "reply_markup": [
+                        [
+                            {
+                                "text": self.strings("btn_send_anyway"),
+                                "callback": self.logscmd,
+                                "args": [True, lvl],
+                            },
+                            {"text": self.strings("btn_cancel"), "callback": self.cancel},
+                        ]
+                    ],
+                }
+                if not isinstance(message, Message):
+                    await message.edit(**cfg)
+                elif not await self.inline.form(**cfg, message=message):
+                    # `form` reports a failure (inline is forbidden in the
+                    # chat) by its result, not by an exception
                     await utils.answer(
                         message, self.strings("confidential_text").format(named_lvl)
                     )
@@ -264,7 +283,7 @@ class TestMod(loader.Module):
     async def pingcmd(self, message: Message) -> None:
         """Test your userbot ping"""
         start = time.perf_counter_ns()
-        message = await utils.answer(message, "<code>Ping checking...</code>")
+        message = await utils.answer(message, self.strings("ping_checking", message))
         end = time.perf_counter_ns()
 
         if isinstance(message, (list, tuple, set)):

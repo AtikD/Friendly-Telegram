@@ -1,3 +1,19 @@
+#    Friendly Telegram (telegram userbot)
+#    Copyright (C) 2026 AtikD
+
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU Affero General Public License as published by
+#    the Free Software Foundation, either version 3 of the License, or
+#    (at your option) any later version.
+
+#    This program is distributed in the hope that it will be useful,
+#    but WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#    GNU Affero General Public License for more details.
+
+#    You should have received a copy of the GNU Affero General Public License
+#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 # Installs the userbot on Windows:
 #   Git -> uv + cloudflared -> clone -> uv sync -> first login (in a new
 #   console window) -> scheduled task that starts it at logon
@@ -14,7 +30,9 @@
 # Options:
 #   -Dir <path>   install directory (default: ~\Friendly-Telegram)
 #   -NoTask       don't create the scheduled task
-#   any other arguments are passed to the userbot on the first run
+#   any other arguments are passed to the userbot on the first run (the login)
+#   only: the task starts it without arguments. So --data-root is refused,
+#   the task wouldn't find the session made there
 
 param(
 	[string]$Dir = (Join-Path $HOME "Friendly-Telegram"),
@@ -39,6 +57,10 @@ function Warn($text) { Write-Host "==> $text" -ForegroundColor Yellow }
 function Die($text) {
 	Write-Host "==> $text" -ForegroundColor Red
 	throw $text
+}
+
+if ($FirstRunArgs | Where-Object { $_ -like "--data-root*" }) {
+	Die "--data-root is not supported by the installer: the task starts the userbot without it"
 }
 
 # Installers add their folders to the user's PATH in the registry: read it

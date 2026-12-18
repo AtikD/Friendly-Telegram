@@ -18,51 +18,52 @@
 #    Modified by AtikD, 2026
 
 import asyncio
-import logging
 
 import telethon
 
-from .. import loader, log, main, utils
+from .. import loader, main, utils
 from ..miniapp import ui
-
-logger = logging.getLogger(__name__)
 
 
 @loader.tds
 class NoCollisionsMod(loader.Module):
-    """Makes sure only 1 userbot is running at a time"""
+    """Leaves one userbot on the account when several run on it"""
+
+    # `.cleanbots`: every userbot of the account edits the message to
+    # DEADBEEF. The first one succeeds and stays; for the others the text
+    # is already there (MessageNotModifiedError) and they stop
 
     strings = {
         "name": "Anti-collisions",
-        "killed": "<b>All userbots killed</b>",
+        "killed": "<b>Other userbots on this account are stopped, this one keeps working</b>",
         "deadbeff": "<code>DEADBEEF</code>",
         "p_title": "Other userbots on this account",
         "p_text": (
             "If the same account runs another userbot (an old install, a second "
             "server), commands are answered twice and the session may be revoked."
         ),
-        "p_run": "Stop all userbots on this account",
+        "p_run": "Leave one userbot on this account",
         "p_confirm": (
-            "Stop all userbots on this account? This one stops too: under systemd it "
-            "starts again by itself, a console run has to be started by hand"
+            "Stop the other userbots on this account? One keeps working, usually "
+            "this one. The stopped ones don't start again by themselves"
         ),
         "p_started": "Started, see Saved Messages",
         "p_note": "Like .cleanbots",
     }
 
     strings_ru = {
-        "_cls_doc": "Следит, чтобы работал только один юзербот",
-        "_cmd_doc_cleanbots": "Остановить мешающие юзерботы",
-        "killed": "<b>Все юзерботы остановлены</b>",
+        "_cls_doc": "Оставляет на аккаунте один юзербот, если их запущено несколько",
+        "_cmd_doc_cleanbots": "Остановить остальные юзерботы на аккаунте",
+        "killed": "<b>Остальные юзерботы на аккаунте остановлены, этот продолжает работать</b>",
         "p_title": "Другие юзерботы на аккаунте",
         "p_text": (
             "Если на этом же аккаунте работает другой юзербот (старая установка, "
             "второй сервер), команды выполняются дважды, а сессию могут отозвать."
         ),
-        "p_run": "Остановить все юзерботы на аккаунте",
+        "p_run": "Оставить на аккаунте один юзербот",
         "p_confirm": (
-            "Остановить все юзерботы на аккаунте? Этот тоже остановится: под systemd "
-            "он запустится сам, запущенный в консоли придётся запустить вручную"
+            "Остановить остальные юзерботы на аккаунте? Работать останется один, "
+            "обычно этот. Остановленные сами не запустятся"
         ),
         "p_started": "Запущено, смотрите «Избранное»",
         "p_note": "Как .cleanbots",
@@ -97,20 +98,13 @@ class NoCollisionsMod(loader.Module):
 
     @loader.owner
     async def cleanbotscmd(self, message):
-        """Kill interfering userbots."""
+        """Stop the other userbots on this account"""
         try:
             await utils.answer(message, self.strings("deadbeff", message))
             await asyncio.sleep(5)
             await utils.answer(message, self.strings("killed", message))
         except telethon.errors.rpcerrorlist.MessageNotModifiedError:
-            handler = log.get_memory_handler()
-            if handler is not None:
-                handler.setLevel(logging.CRITICAL)
-
-            for client in self.allclients:
-                # Terminate main loop of all running clients
-                # Won't work if not all clients are ready
-                if client is not message.client:
-                    await client.disconnect()
-
-            await message.client.disconnect()
+            # Another userbot was first to write DEADBEEF: it stays, this
+            # one stops. Only this account: the others of the process have
+            # no collision
+            await main.stop_duplicate(message.client)

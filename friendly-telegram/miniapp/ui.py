@@ -1,3 +1,19 @@
+#    Friendly Telegram (telegram userbot)
+#    Copyright (C) 2026 AtikD
+
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU Affero General Public License as published by
+#    the Free Software Foundation, either version 3 of the License, or
+#    (at your option) any later version.
+
+#    This program is distributed in the hope that it will be useful,
+#    but WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#    GNU Affero General Public License for more details.
+
+#    You should have received a copy of the GNU Affero General Public License
+#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 """Widgets for module pages in the mini app panel
 
 A module gets its own page in the panel by defining `miniapp_page`, which
@@ -114,7 +130,14 @@ def row(label, value="", url=None, module=None, page=None):
     ):
         raise ValueError(f"Link must start with https:, http: or tg:, not {url!r}")
 
-    return _widget("row", label=str(label), value=_str(value), url=url, module=module, page=page)
+    return _widget(
+        "row",
+        label=str(label),
+        value=_str(value),
+        url=url,
+        module=None if module is None else str(module),
+        page=None if page is None else str(page),
+    )
 
 
 def item(id, title, subtitle=None, action=None, on_action=None, confirm=None):

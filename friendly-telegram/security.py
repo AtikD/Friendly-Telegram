@@ -15,6 +15,7 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 import logging
 
@@ -67,8 +68,6 @@ GROUP_ADMIN_ANY = (
 )
 
 DEFAULT_PERMISSIONS = OWNER | SUDO
-
-PUBLIC_PERMISSIONS = GROUP_OWNER | GROUP_ADMIN_ANY | GROUP_MEMBER | PM
 
 ALL = (1 << 13) - 1
 
@@ -137,8 +136,8 @@ def _sec(func, flags):
 
 class SecurityManager:
     def __init__(self, db):
-        self._any_admin = db.get(__name__, "any_admin", False)
-        self._default = db.get(__name__, "default", DEFAULT_PERMISSIONS)
+        # An attribute, because modules read it (`security._default`)
+        self._default = DEFAULT_PERMISSIONS
         self._db = db
         self._reload_rights()
 
@@ -238,9 +237,6 @@ class SecurityManager:
                 ):
                     return False
 
-                if self._any_admin and f_group_admin_any:
-                    return True
-
                 if f_group_admin:
                     return True
             else:
@@ -259,8 +255,6 @@ class SecurityManager:
                         return True
 
                     if isinstance(participant, telethon.types.ChannelParticipantAdmin):
-                        if self._any_admin and f_group_admin_any:
-                            return True
                         rights = participant.admin_rights
 
                         if (

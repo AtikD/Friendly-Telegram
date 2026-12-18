@@ -33,7 +33,9 @@
 # Options:
 #   --dir <path>   install directory (default: ~/Friendly-Telegram)
 #   --no-service   don't create systemd service
-#   any other arguments are passed to the userbot on the first run
+#   any other arguments are passed to the userbot on the first run (the login)
+#   only: the service starts it without arguments. So --data-root is refused,
+#   the service wouldn't find the session made there
 
 set -Eeuo pipefail
 
@@ -51,6 +53,9 @@ while [ $# -gt 0 ]; do
 			[ $# -ge 2 ] || { printf -- '--dir needs a path\n' >&2; exit 1; }
 			INSTALL_DIR="$2"; shift 2 ;;
 		--no-service) CREATE_SERVICE="no"; shift ;;
+		--data-root|--data-root=*)
+			printf -- '--data-root is not supported by the installer: the service starts the userbot without it\n' >&2
+			exit 1 ;;
 		*) FIRST_RUN_ARGS+=("$1"); shift ;;
 	esac
 done
@@ -244,8 +249,9 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart="$PYTHON" -m friendly-telegram ${ROOT_FLAG[*]}
 Restart=always
 RestartSec=10
-# 78 = login is needed (no terminal to ask for it): don't restart in a loop
-RestartPreventExitStatus=78
+# 78 = login is needed (no terminal to ask for it), 76 = stopped by
+# .cleanbots (another userbot runs on the account): don't restart
+RestartPreventExitStatus=76 78
 # Sessions, api_token.txt and the database are private to the user
 UMask=0077
 # Hardening: the userbot writes only to its directory and ~/.local

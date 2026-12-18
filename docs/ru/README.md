@@ -51,7 +51,7 @@ uv sync --no-dev --extra speedups
 uv run --no-dev python -m friendly-telegram
 ```
 
-Флаги: `--setup` (настройка), `--no-miniapp` (без панели), `--no-inline` (без инлайн-бота), `--port N` (порт панели). Все флаги: `--help`.
+Флаги: `--no-miniapp` (без панели), `--no-inline` (без инлайн-бота; панель открывается из него, поэтому её тоже не будет), `--port N` (порт панели), `--data-root DIR` (где лежат сессии и `api_token.txt`; базы и `config.json` остаются в папке юзербота). Все флаги: `--help`.
 
 ## Сервис
 

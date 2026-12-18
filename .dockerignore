@@ -3,10 +3,10 @@
 api_token.txt
 config.json
 config-*.json*
-database-*.json
 data/
 friendly-telegram/loaded_modules/
-friendly-telegram/api_token.py
+.env
+docker-compose.override.yml
 
 # Local environment and tools
 .venv/
@@ -19,4 +19,3 @@ friendly-telegram/api_token.py
 .vscode/
 tests/
 *.log
-.env

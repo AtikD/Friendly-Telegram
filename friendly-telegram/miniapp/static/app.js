@@ -1,3 +1,21 @@
+/*
+    Friendly Telegram (telegram userbot)
+    Copyright (C) 2026 AtikD
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+*/
+
 "use strict";
 
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -71,6 +89,9 @@ const I18N = {
     "blocked.after_restart":
       "The result will be posted to your Saved Messages. The panel address changes after a restart, " +
       "so close this window and open the panel from the bot menu again in a minute.",
+    "blocked.after_restart_same":
+      "The result will be posted to your Saved Messages. The panel will open again by itself when the userbot is back.",
+    "blocked.not_restarted": "The userbot didn't restart. The reason is in your Saved Messages and in the logs.",
     "modules.source": "Module name or link to .py file",
     // Placeholder: fits next to the button at 320px, the full hint is under the field
     "modules.source_short": "Name or URL",
@@ -90,6 +111,8 @@ const I18N = {
     "module.unload": "Unload module",
     "module.no_commands": "This module has no commands.",
     "module.unload_confirm": ({ name }) => `Unload ${name}? It won't be loaded after restart.`,
+    "module.unload_confirm_core": ({ name }) =>
+      `Unload ${name}? It is a built-in module: it will be loaded again after a restart.`,
     "module.unloaded": ({ name }) => `${name} unloaded`,
     "module.unload_locked": "This module can't be unloaded here: without it the userbot couldn't restart, update or install modules.",
     "module.unsupported": ({ type }) => `Unsupported widget: ${type}`,
@@ -160,6 +183,9 @@ const I18N = {
     "blocked.after_restart":
       "Результат придёт в «Избранное». После перезапуска адрес панели меняется: закройте это окно " +
       "и через минуту снова откройте панель из меню бота.",
+    "blocked.after_restart_same":
+      "Результат придёт в «Избранное». Панель откроется сама, когда юзербот снова запустится.",
+    "blocked.not_restarted": "Юзербот не перезапустился. Причина — в «Избранном» и в логах.",
     "modules.source": "Название модуля или ссылка на .py",
     "modules.source_short": "Имя или URL",
     "modules.install": "Установить",
@@ -178,6 +204,8 @@ const I18N = {
     "module.unload": "Выгрузить модуль",
     "module.no_commands": "У модуля нет команд.",
     "module.unload_confirm": ({ name }) => `Выгрузить ${name}? После перезапуска он не загрузится.`,
+    "module.unload_confirm_core": ({ name }) =>
+      `Выгрузить ${name}? Это встроенный модуль: после перезапуска он загрузится снова.`,
     "module.unloaded": ({ name }) => `${name} выгружен`,
     "module.unload_locked": "Этот модуль нельзя выгрузить здесь: без него юзербот не сможет перезапуститься, обновиться и установить модули.",
     "module.unsupported": ({ type }) => `Неизвестный виджет: ${type}`,
@@ -719,14 +747,16 @@ function selectTab(tab, { initial = false, keyboard = false } = {}) {
     // outdated, the newer ones are added in place, like the refresh button
     const preloaded = takeBoot("logs");
     const stale = preloaded && Date.now() - preloaded.at > LOGS_FRESH;
-    const request = preloaded ? Promise.resolve({ ...preloaded.data, seq: logsSeq }) : fetchLogs();
+    const request = preloaded
+      ? Promise.resolve({ ...preloaded.data, level: preloaded.level, seq: logsSeq })
+      : fetchLogs();
     navigate(token, "logs", animation, request, show, {
       fadeTargets: ["#logs"],
       after: () => {
         placePill($(".levels"), $(".levels button[aria-checked='true']"), true);
         scrollLogsDown(false);
         if (stale) {
-          fetchLogs()
+          fetchLogs({ newer: true })
             .then((data) => {
               if (token !== navToken || !isCurrentLogs(data)) return;
               const fresh = renderLogs(data);
@@ -828,7 +858,7 @@ async function setLanguage(code) {
   languageVersion++;
   languagePending++;
   applyLanguage(code);
-  modulesAt = 0; // descriptions of modules are translated by the userbot
+  modulesChanged(); // descriptions of modules are translated by the userbot
   try {
     await api("/api/language", { method: "POST", body: { language: code } });
   } finally {
@@ -862,24 +892,69 @@ async function runRestart(kind) {
   const ok = await confirmAction(t(isUpdate ? "confirm.update" : "confirm.restart"));
   if (!ok) return;
 
+  const before = state.status || {};
   await api(isUpdate ? "/api/update" : "/api/restart", { method: "POST" });
   // The tunnel gets a new address after restart, so this page can't
-  // reconnect: the bot menu button is updated with the new one
-  showBlocked(t(isUpdate ? "blocked.updating" : "blocked.restarting"), t("blocked.after_restart"));
+  // reconnect: the bot menu button is updated with the new one. An own
+  // domain stays, there the panel comes back by itself
+  showBlocked(
+    t(isUpdate ? "blocked.updating" : "blocked.restarting"),
+    t(before.permanent ? "blocked.after_restart_same" : "blocked.after_restart"),
+  );
+  waitRestart(before.started);
+}
+
+// How long the old process may keep answering (an update downloads and
+// installs first) before the panel decides that nothing was restarted
+const RESTART_WAIT = 180000;
+const RESTART_POLL = 2000;
+
+// After a restart was asked: reloads the panel when a new process answers
+// (own domain), and gives the panel back if the old one is still there
+// (an update that failed or had nothing to restart for)
+async function waitRestart(started) {
+  const token = navToken;
+  const until = Date.now() + RESTART_WAIT;
+  let same = false;
+  while (Date.now() < until) {
+    await sleep(RESTART_POLL);
+    if (token !== navToken) return;
+    try {
+      const s = await api("/api/status");
+      if (s.started !== started) return location.reload();
+      same = true;
+    } catch {
+      same = false; // down: restarting, or the tunnel address is gone
+    }
+  }
+  if (!same || token !== navToken) return;
+  $("#tabbar").hidden = false;
+  selectTab("status");
+  toast(t("blocked.not_restarted"), true);
 }
 
 /* ---------------------------------------------------------------- modules */
 
-const fetchModules = () => api("/api/modules");
+// The answer remembers when it was asked for: a list requested before the
+// panel changed something (`modulesAt = 0`) is shown, but isn't taken as fresh
+const fetchModules = () => {
+  const asked = Date.now();
+  return api("/api/modules").then((data) => ({ ...data, asked }));
+};
 // The list is fetched again on the tab only when it may be outdated
 const MODULES_MAX_AGE = 30000;
 let modulesKey = null; // the last list as JSON: an unchanged one isn't re-rendered
 let modulesAt = 0; // when it was fetched, 0: changed by the panel, fetch again
+let modulesChangedAt = 0; // when the panel last changed something in it
 
 const modulesStale = () => Date.now() - modulesAt > MODULES_MAX_AGE;
+function modulesChanged() {
+  modulesAt = 0;
+  modulesChangedAt = Date.now();
+}
 
-function applyModules(data) {
-  modulesAt = Date.now();
+function applyModules({ asked = Date.now(), ...data }) {
+  if (asked >= modulesChangedAt) modulesAt = Date.now();
   const key = JSON.stringify(data);
   if (key === modulesKey) return;
   modulesKey = key;
@@ -1137,15 +1212,16 @@ async function pageAction(m, widget, value, ready) {
     method: "POST",
     body: { id: widget.id, value },
   });
-  modulesAt = 0; // an action may load or unload modules
+  modulesChanged(); // an action may load or unload modules
   await ready;
   if (state.current !== m || state.mode !== "menu") return;
 
   if (state.moduleData) state.moduleData.page = data.sections;
   const drafts = pageDrafts();
   renderPage(m, data.sections);
-  restoreDrafts(drafts, widget.id);
-  const fresh = $$("#md-page [data-wid]").find((n) => n.dataset.wid === widget.id);
+  // An id may be a number, `dataset` holds strings
+  restoreDrafts(drafts, String(widget.id));
+  const fresh = $$("#md-page [data-wid]").find((n) => n.dataset.wid === String(widget.id));
   flash(fresh);
   if (data.message) toast(data.message);
   else haptic.notify("success");
@@ -1227,7 +1303,7 @@ function renderWidget(m, w) {
   if (w.type === "row" && w.page) {
     // The module's own site (miniapp_public). Same origin, so Telegram's
     // script there still knows the user; its Back button returns here
-    const path = `/p/${enc(m.class)}/${w.page.split("/").map(enc).join("/")}`;
+    const path = `/p/${enc(m.class)}/${String(w.page).split("/").map(enc).join("/")}`;
     return el(
       "button",
       { class: "row module-row", type: "button", onclick: () => location.assign(path) },
@@ -1515,13 +1591,14 @@ function renderOption(m, opt) {
 
 async function unloadModule() {
   const m = state.current;
-  if (!m || !(await confirmAction(t("module.unload_confirm", { name: m.name })))) return;
+  const question = m && t(m.core ? "module.unload_confirm_core" : "module.unload_confirm", { name: m.name });
+  if (!m || !(await confirmAction(question))) return;
 
   await api("/api/modules/unload", { method: "POST", body: { name: m.class } });
   toast(t("module.unloaded", { name: m.name }));
   state.modules = state.modules.filter((x) => x !== m);
   renderModules();
-  modulesAt = 0; // the tab fetches the real list
+  modulesChanged(); // the tab fetches the real list
   selectTab(state.tab);
 }
 
@@ -1530,9 +1607,20 @@ async function unloadModule() {
 // Every request gets a number: only the response of the latest one is shown,
 // so a late answer for the previous level doesn't replace the new one
 let logsSeq = 0;
-function fetchLogs() {
+const LOGS_LIMIT = 500;
+// `newer`: only lines after the last shown one are requested and added to
+// the shown ones, so a refresh doesn't download the whole log again
+function fetchLogs({ newer = false } = {}) {
   const seq = ++logsSeq;
-  return api(`/api/logs?level=${state.logLevel}&limit=500`).then((data) => ({ ...data, seq }));
+  const level = state.logLevel;
+  const had = state.logLines;
+  const shown = newer && had && had.level === level && had.lines.length ? had.lines : null;
+  const since = shown ? `&since=${shown[shown.length - 1].time}` : "";
+  return api(`/api/logs?level=${level}&limit=${LOGS_LIMIT}${since}`).then((data) => ({
+    lines: shown ? shown.concat(data.lines).slice(-LOGS_LIMIT) : data.lines,
+    level,
+    seq,
+  }));
 }
 const isCurrentLogs = (data) => data.seq === logsSeq && state.tab === "logs";
 const sameLine = (a, b) => a.time === b.time && a.level === b.level && a.text === b.text;
@@ -1601,7 +1689,7 @@ function announceLogs(text) {
 }
 
 async function refreshLogs() {
-  const data = await spinWhile($("#logs-refresh"), fetchLogs());
+  const data = await spinWhile($("#logs-refresh"), fetchLogs({ newer: true }));
   if (!isCurrentLogs(data)) return;
   const fresh = renderLogs(data);
   scrollLogsDown(true);
@@ -1723,8 +1811,9 @@ async function boot() {
     (e) => (failed = e || new Error("Failed"))
   );
   const modules = fetchModules().then(applyModules);
-  const logs = api(`/api/logs?level=${state.logLevel}&limit=500`).then(
-    (data) => (booted.logs = { data, at: Date.now() })
+  const level = state.logLevel;
+  const logs = api(`/api/logs?level=${level}&limit=${LOGS_LIMIT}`).then(
+    (data) => (booted.logs = { data, level, at: Date.now() })
   );
   // A failed status (e.g. no access) is shown at once. Failed modules or
   // logs only leave their tab to load them again. A status still pending

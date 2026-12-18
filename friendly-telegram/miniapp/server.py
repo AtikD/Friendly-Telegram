@@ -1,3 +1,19 @@
+#    Friendly Telegram (telegram userbot)
+#    Copyright (C) 2026 AtikD
+
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU Affero General Public License as published by
+#    the Free Software Foundation, either version 3 of the License, or
+#    (at your option) any later version.
+
+#    This program is distributed in the hope that it will be useful,
+#    but WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#    GNU Affero General Public License for more details.
+
+#    You should have received a copy of the GNU Affero General Public License
+#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 """Telegram Mini App: control panel of the userbot inside its inline bot
 
 The server listens on 127.0.0.1 (in Docker with an own domain, on the
@@ -24,7 +40,7 @@ from dataclasses import dataclass
 
 import aiogram
 import telethon
-from aiogram.types import MenuButtonWebApp, WebAppInfo
+from aiogram.types import MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
 
@@ -75,8 +91,16 @@ MAX_START_PAYLOAD = 64
 # Text of the bot's menu button, the only way into the panel, in the
 # userbot's language
 BOT_TEXTS = {
-    "en": {"menu": "Panel"},
-    "ru": {"menu": "Панель"},
+    "en": {
+        "menu": "Panel",
+        "restarting": "🔄 <b>Restarting from the panel...</b>",
+        "updating": "🔄 <b>Updating from the panel...</b>",
+    },
+    "ru": {
+        "menu": "Панель",
+        "restarting": "🔄 <b>Перезапуск из панели...</b>",
+        "updating": "🔄 <b>Обновление из панели...</b>",
+    },
 }
 # Interface languages of the panel (static/app.js has the strings). The panel
 # shares the language with the userbot: `language` of the main module, the
@@ -85,6 +109,10 @@ LANGUAGES = ("en", "ru")
 MAIN_DB = "friendly-telegram.main"
 # The panel kept its own language here before it was shared with the userbot
 OLD_LANGUAGE_DB = "friendly-telegram.miniapp"
+# API responses from this size (bytes) are compressed
+COMPRESS_FROM = 1024
+# The panel's own records: who has the Panel button in the bot's menu
+MINIAPP_DB = "friendly-telegram.miniapp"
 # Errors the panel shows as is: English templates (`ApiError` and
 # `ui.UIError` messages) and their translations. Texts of modules are
 # translated by the modules and aren't listed here
@@ -111,6 +139,7 @@ ERRORS = {
         "Can't do it": "Не получилось",
         "Unknown log level": "Неизвестный уровень логов",
         "Bad limit": "Неверный лимит",
+        "Bad request": "Неверный запрос",
         "{name} can't be unloaded from the panel: without it nothing could restart, update or install modules":
             "{name} нельзя выгрузить из панели: без него нельзя ни перезапустить, ни обновить, ни установить модули",
         # ui.coerce and ui.resolve_user
@@ -259,6 +288,20 @@ def _public_response(content):
     )
 
 
+async def _body(request) -> dict:
+    """JSON object of the request body. Anything else is the client's
+    mistake (400), not a failure of the server (500 with a traceback)"""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+
+    if not isinstance(body, dict):
+        raise ApiError(400, "Bad request")
+
+    return body
+
+
 class ApiError(Exception):
     """Error of an `/api/` request, sent as JSON `{"error": message}`.
     Not `web.HTTPException(reason=...)`: a reason can't hold line breaks,
@@ -295,7 +338,9 @@ class MiniApp:
         self._main_apps = {}  # user_id -> url, checked to be the main mini app of the bot
         self._main_apps_lock = asyncio.Lock()
 
-        self.app = web.Application(middlewares=[self._errors_middleware, self._auth_middleware])
+        self.app = web.Application(
+            middlewares=[self._compress_middleware, self._errors_middleware, self._auth_middleware]
+        )
         self.app.on_response_prepare.append(self._cache_headers)
         self.app.router.add_get("/", self.index)
         self.app.router.add_static("/static/", STATIC_DIR)
@@ -343,6 +388,23 @@ class MiniApp:
         if request.path == "/" or request.path.startswith("/static/"):
             for name, value in PANEL_HEADERS.items():
                 response.headers.setdefault(name, value)
+
+    @web.middleware
+    async def _compress_middleware(self, request, handler):
+        # Lists of modules and logs are large and repetitive JSON. Static
+        # files are sent by aiohttp as files, which it doesn't compress
+        response = await handler(request)
+        if (
+            request.path.startswith("/api/")
+            and isinstance(response, web.Response)
+            and response.body is not None
+            and len(response.body) >= COMPRESS_FROM
+            # gzip by name: left to itself aiohttp prefers deflate
+            and "gzip" in request.headers.get("Accept-Encoding", "").lower()
+        ):
+            response.enable_compression(web.ContentCoding.gzip)
+
+        return response
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -398,12 +460,23 @@ class MiniApp:
             if await botfather.ensure(account.client, account.inline.bot_username, url):
                 self._main_apps[account.user_id] = url
 
+    def owners_changed(self, client):
+        """The owners of the account of `client` changed (GeekSecurity): a new
+        one gets the Panel button, a removed one loses it"""
+        account = next((a for a in self.accounts.values() if a.client is client), None)
+        if account is not None and self.url:
+            self._spawn(self._set_menu_button(account, self.url), "menu button update")
+
     async def _set_menu_button(self, account, url):
-        """Show `Panel` button in the menu of the bot chat for every owner"""
+        """Show `Panel` button in the menu of the bot chat for every owner,
+        and take it back from those who are not owners anymore"""
         if account.bot_token is None:
             return
 
-        for owner in set(account.owners()):
+        owners = set(account.owners())
+        # Kept in the database: an owner may be removed while the userbot is down
+        had = set(account.db.get(MINIAPP_DB, "menu_button_users", None) or [])
+        for owner in owners:
             try:
                 await account.inline.bot.set_chat_menu_button(
                     chat_id=owner,
@@ -411,9 +484,22 @@ class MiniApp:
                         text=self._bot_text(account, "menu"), web_app=WebAppInfo(url=url)
                     ),
                 )
+                had.add(owner)
             except Exception as e:
                 # Owner may have never started the bot
                 logger.debug(f"Can't set menu button for {owner}: {e}")
+
+        for former in had - owners:
+            try:
+                await account.inline.bot.set_chat_menu_button(
+                    chat_id=former, menu_button=MenuButtonDefault()
+                )
+                had.discard(former)
+            except Exception as e:
+                logger.debug(f"Can't reset menu button for {former}: {e}")
+
+        if had != set(account.db.get(MINIAPP_DB, "menu_button_users", None) or []):
+            account.db.set(MINIAPP_DB, "menu_button_users", sorted(had))
 
     @staticmethod
     def _bot_text(account, key):
@@ -431,7 +517,7 @@ class MiniApp:
         return account, user_id
 
     def _identify(self, init_data):
-        """Who opened the page: `(account, whose bot signed it, user_id)`.
+        """Who opened the page: `(account whose bot signed it, user_id)`.
         Says nothing about the rights of the user"""
         for account in self.accounts.values():
             token = account.bot_token
@@ -595,6 +681,10 @@ class MiniApp:
                 "python": platform.python_version(),
                 "telethon": telethon.__version__,
                 "aiogram": aiogram.__version__,
+                # For the screen shown during a restart: when the process
+                # started, and whether the panel's address survives it
+                "started": START_TIME,
+                "permanent": self.permanent,
                 "bot": getattr(account.inline, "bot_username", None),
                 # None: never set, the panel takes the Telegram language
                 # and saves it as the userbot's one
@@ -606,7 +696,7 @@ class MiniApp:
         """Set the language of the userbot and the panel at once (same as
         `.setlang`). Kept in the database, not in the browser: the tunnel url
         changes on every restart, so browser storage would be lost"""
-        language = (await request.json()).get("language")
+        language = (await _body(request)).get("language")
         if language not in LANGUAGES:
             raise ApiError(400, "Language must be one of: {languages}", languages=", ".join(LANGUAGES))
 
@@ -665,14 +755,12 @@ class MiniApp:
         return web.json_response({"ok": True})
 
     async def restart(self, request):
-        return await self._run_updater(
-            request["account"], "🔄 <b>Restarting from the panel...</b>", "restart_common"
-        )
+        account = request["account"]
+        return await self._run_updater(account, self._bot_text(account, "restarting"), "restart_common")
 
     async def update(self, request):
-        return await self._run_updater(
-            request["account"], "🔄 <b>Updating from the panel...</b>", "updatecmd"
-        )
+        account = request["account"]
+        return await self._run_updater(account, self._bot_text(account, "updating"), "updatecmd")
 
     # ---------------------------------------------------------------- modules
 
@@ -701,6 +789,9 @@ class MiniApp:
                     "page": callable(getattr(module, "miniapp_page", None)),
                     # Unload is refused for it, see `module_unload`
                     "locked": module.__class__.__name__ in LOCKED_MODULES,
+                    # Shipped with the userbot: loaded again on every start,
+                    # so unloading it lasts only until a restart
+                    "core": getattr(module, "__origin__", None) == "<file>",
                     # An emoji may take several code points (👨‍👩‍👧‍👦 is 7):
                     # the limit only stops garbage, the icon box clips the rest
                     "icon": str(getattr(module, "miniapp_icon", "") or "")[:16],
@@ -709,7 +800,7 @@ class MiniApp:
 
         # One list in the panel: built-in and installed modules mixed, by name
         result.sort(key=lambda m: m["name"].lower())
-        prefix = account.db.get("friendly-telegram.main", "command_prefix", False) or "."
+        prefix = account.db.get(MAIN_DB, "command_prefix", False) or "."
         return web.json_response({"modules": result, "prefix": prefix})
 
     @staticmethod
@@ -722,7 +813,7 @@ class MiniApp:
 
     async def module_install(self, request):
         account = request["account"]
-        source = str((await request.json()).get("source", "")).strip()
+        source = str((await _body(request)).get("source", "")).strip()
         if not source:
             raise ApiError(400, "Module name or url is required")
 
@@ -739,7 +830,7 @@ class MiniApp:
 
     async def module_unload(self, request):
         account = request["account"]
-        name = str((await request.json()).get("name", "")).strip()
+        name = str((await _body(request)).get("name", "")).strip()
         if not name:
             raise ApiError(400, "Module name is required")
 
@@ -749,8 +840,9 @@ class MiniApp:
                 module.__class__.__name__ in LOCKED_MODULES
                 and {name, name.capitalize()} & {getattr(module, "name", None), module.__class__.__name__}
             ):
+                # Not 403: that is "no access to the panel" for the client
                 raise ApiError(
-                    403,
+                    409,
                     "{name} can't be unloaded from the panel: without it nothing could restart, update or install modules",
                     name=getattr(module, "name", module.__class__.__name__),
                 )
@@ -795,11 +887,11 @@ class MiniApp:
     async def config_set(self, request):
         account = request["account"]
         module = self._find_module(account, request.match_info["name"])
-        body = await request.json()
+        body = await _body(request)
         key = body.get("key")
         value = body.get("value")
 
-        if not getattr(module, "config", None) or key not in module.config:
+        if not getattr(module, "config", None) or not isinstance(key, str) or key not in module.config:
             raise ApiError(404, "Option {key} not found", key=key)
 
         if value is not None and not isinstance(value, str):
@@ -848,7 +940,7 @@ class MiniApp:
 
     async def page_action(self, request):
         module = self._page_module(request)
-        body = await request.json()
+        body = await _body(request)
 
         # The page is rendered again, so callbacks see the current state
         # (they are closures made by `miniapp_page`, nothing else holds them)
@@ -883,8 +975,17 @@ class MiniApp:
         except ValueError:
             raise ApiError(400, "Bad limit")
 
+        # `since`: only records newer than the last one the panel has
+        # (its `time`), so a refresh doesn't send the whole log again
+        try:
+            since = float(request.query.get("since", 0))
+        except ValueError:
+            raise ApiError(400, "Bad request")
+
         # `dump()` is already in order: handled records, then newer ones
-        records = [r for r in handler.dump() if r.levelno >= level][-limit:]
+        records = [
+            r for r in handler.dump() if r.levelno >= level and r.created > since
+        ][-limit:]
 
         return web.json_response(
             {

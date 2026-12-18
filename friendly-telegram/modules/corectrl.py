@@ -409,7 +409,9 @@ class CoreMod(loader.Module):
             return
 
         self._p_set_list("blacklist_chats", chatid, True)
-        await utils.answer(message, self.strings("blacklisted", message).format(chatid))
+        await utils.answer(
+            message, self.strings("blacklisted", message).format(utils.escape_html(str(chatid)))
+        )
 
     async def unblacklistcmd(self, message: Message) -> None:
         """.unblacklist [id]
@@ -420,7 +422,7 @@ class CoreMod(loader.Module):
 
         self._p_set_list("blacklist_chats", chatid, False)
         await utils.answer(
-            message, self.strings("unblacklisted", message).format(chatid)
+            message, self.strings("unblacklisted", message).format(utils.escape_html(str(chatid)))
         )
 
     async def getuser(self, message: Message):
@@ -579,7 +581,7 @@ class CoreMod(loader.Module):
     @loader.owner
     async def cleartrnslcmd(self, message: Message) -> None:
         """Remove all translation packs"""
-        self._db.set(main.__name__, "langpacks", [])
+        self._p_clear_packs()
         await utils.answer(message, self.strings("packs_cleared", message))
 
     async def setlangcmd(self, message: Message) -> None:
@@ -598,11 +600,10 @@ class CoreMod(loader.Module):
     @loader.owner
     async def cleardbcmd(self, message: Message) -> None:
         """Clears the entire database, effectively performing a factory reset"""
-        self._db.clear()
-        self._db.save()
+        self._p_clear_db()
         await utils.answer(message, self.strings("db_cleared", message))
 
-    async def _client_ready2(self, client, db):  # skicpq: PYL-W0613
+    async def _client_ready2(self, client, db):  # skipcq: PYL-W0613
         # Aliases of missing commands stay in the database: their module may
         # have failed to download only this time
         for alias, cmd in (db.get(__name__, "aliases") or {}).items():

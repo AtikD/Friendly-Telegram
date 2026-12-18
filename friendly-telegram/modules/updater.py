@@ -23,10 +23,8 @@ import functools
 import logging
 import os
 import sys
-import uuid
 import telethon
 
-import git
 from git import Repo, GitCommandError
 from telethon.tl.types import Message
 
@@ -41,6 +39,7 @@ DEPENDENCY_FILES = {"pyproject.toml", "uv.lock"}
 # `.update` or the panel's check forever
 FETCH_TIMEOUT = 30
 PULL_TIMEOUT = 120
+_restarting = False
 
 
 @loader.tds
@@ -54,7 +53,7 @@ class UpdaterMod(loader.Module):
         "downloading": "🔄 <b>Downloading updates...</b>",
         "downloaded": (
             "✅ <b>Downloaded successfully.\n"
-            "Please type</b>"
+            "Please type</b> "
             "<code>.restart</code> <b>to restart the bot.</b>"
         ),
         "installing": "🔁 <b>Installing updates...</b>",
@@ -187,11 +186,12 @@ class UpdaterMod(loader.Module):
     async def prerestart_common(self, message: Message) -> None:
         logger.debug(f"Self-update. {sys.executable} -m {utils.get_base_dir()}")
 
-        check = str(uuid.uuid4())
-        await self._db.set(__name__, "selfupdatecheck", check)
-        await asyncio.sleep(3)
-        if self._db.get(__name__, "selfupdatecheck", "") != check:
-            raise ValueError("An update is already in progress!")
+        # Two restarts at once (a command and the panel, or two accounts)
+        # would register two `execl`s. The flag dies with the process
+        global _restarting
+        if _restarting:
+            raise ValueError("A restart is already in progress!")
+        _restarting = True
         self._db.set(__name__, "selfupdatechat", utils.get_chat_id(message))
         await self._db.set(__name__, "selfupdatemsg", message.id)
 
@@ -210,10 +210,19 @@ class UpdaterMod(loader.Module):
 
     @loader.owner
     async def downloadcmd(self, message: Message) -> None:
-        """Downloads userbot updates"""
+        """Downloads userbot updates without a restart"""
         message = await utils.answer(message, self.strings("downloading", message))
+        try:
+            req_update = await self.download_common()
+        except GitCommandError as e:
+            await utils.answer(
+                message,
+                self.strings("update_failed", message).format(utils.escape_html(str(e).strip())),
+            )
+            return
+
         # Now, not in the next `.update`: it won't see these changes anymore
-        if await self.download_common() and not await self.req_common():
+        if req_update and not await self.req_common():
             await utils.answer(message, self.strings("deps_failed", message))
             return
 
@@ -224,20 +233,7 @@ class UpdaterMod(loader.Module):
         return await utils.run_sync(self._pull)
 
     def _pull(self) -> bool:
-        root = os.path.dirname(utils.get_base_dir())
-        try:
-            repo = Repo(root)
-        except git.exc.InvalidGitRepositoryError:
-            # Installed without git (e.g. from archive): turn it into a clone
-            repo = Repo.init(root)
-            origin = repo.create_remote("origin", utils.REPO_URL)
-            origin.fetch(kill_after_timeout=PULL_TIMEOUT)
-            repo.create_head("master", origin.refs.master)
-            repo.heads.master.set_tracking_branch(origin.refs.master)
-            repo.heads.master.checkout(True)
-            return True
-
-        return pull_changed_deps(repo)
+        return pull_changed_deps(Repo(os.path.dirname(utils.get_base_dir())))
 
     @staticmethod
     async def req_common() -> bool:
@@ -284,7 +280,7 @@ class UpdaterMod(loader.Module):
 
     @loader.owner
     async def updatecmd(self, message: Message, hard: bool = False) -> None:
-        """Downloads userbot updates"""
+        """Downloads userbot updates and restarts it"""
         if hard:
             # Local changes break `git pull`, so drop them and try once more
             await utils.run_sync(

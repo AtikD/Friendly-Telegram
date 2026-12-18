@@ -1,34 +1,32 @@
+# Secrets and state: sessions (full access to the account), API id/hash,
+# databases (bot token) and process settings. Never commit them
+friendly-telegram*.session*
+/api_token.txt
+/config-*.json*
+/config.json
+/data/
+# Docker Compose settings of this server (panel domain)
+.env
+docker-compose.override.yml
+
+# Modules installed at runtime and logs of the Windows launcher
+friendly-telegram/loaded_modules
+userbot.log*
+
+# Python and tools
 *__pycache__
 *.pyc
-friendly-telegram/api_token.py
-friendly-telegram/FTG-Modules
-friendly-telegram/loaded_modules
-friendly-telegram*.session*
-database-*.json
-*.swp
-.setup_complete
-.tox
-.idea/
-venv/
 .venv/
-data/
-mishase_cache/
-api_token.txt
-.coverage
-.vscode/
-ftg-install.log
-userbot.log*
-config.ini
 .cache
-config-*.json*
-config.json
-docker-compose.override.yml
-*cache*.json
+.idea/
+.vscode/
+.impeccable/
+*.swp
+
+# Media dropped into the checkout by modules and tests
 *.png
 !friendly-telegram/bot_avatar.png
 *.jpg
 *.jpeg
 *.webp
 *.webm
-# Docker Compose settings of this server (panel domain)
-.env

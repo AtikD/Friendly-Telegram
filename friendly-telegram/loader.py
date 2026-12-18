@@ -30,7 +30,6 @@ import os
 import re
 import shutil
 import sys
-import json
 
 from . import utils, security, inline
 from .translations.dynamic import Strings
@@ -54,14 +53,7 @@ class ModUnload(Exception):
 
 
 def use_fs_for_modules():
-    try:
-        # `config.json` lives in the repo root, whatever the working directory
-        with open(os.path.join(os.path.dirname(utils.get_base_dir()), "config.json"), "r") as f:
-            config = json.loads(f.read())
-    except Exception:
-        return False
-
-    return config.get("use_fs_for_modules", False)
+    return bool(utils.read_config().get("use_fs_for_modules", False))
 
 
 def test(*args, **kwargs):
@@ -277,8 +269,6 @@ class ModuleConfig(dict):
 
 class Module:
     strings = {"name": "Unknown"}
-
-    """There is no help for this module"""
 
     def config_complete(self):
         """Will be called when module.config is populated"""
@@ -614,10 +604,7 @@ class Modules:
                 if conf in modcfg.keys():
                     mod.config[conf] = modcfg[conf]
                 else:
-                    try:
-                        mod.config[conf] = os.environ[f"{mod.__module__}.{conf}"]
-                    except KeyError:
-                        mod.config[conf] = mod.config.getdef(conf)
+                    mod.config[conf] = mod.config.getdef(conf)
 
         if babel is not None and not hasattr(mod, "name"):
             mod.name = mod.strings["name"]
@@ -786,6 +773,7 @@ class Modules:
 
     def add_alias(self, alias, cmd):
         """Make an alias"""
+        cmd = cmd.lower().strip()  # commands are kept in lower case
         if cmd not in self.commands:
             return False
 

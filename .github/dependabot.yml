@@ -5,3 +5,13 @@ updates:
     schedule:
       interval: daily
     open-pull-requests-limit: 10
+  # Actions of the workflows
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+  # Base images of the Dockerfile
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly

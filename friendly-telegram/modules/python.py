@@ -50,6 +50,10 @@ class PythonMod(loader.Module):
             "<i>Wrong changes to the database may <b><u>crash</u></b> your userbot "
             "or even make it <b><u>unusable</u></b>!</i>"
         ),
+        "btn_allow": "✅ Allow",
+        "btn_cancel": "🚫 Cancel",
+        "cancelled": "Operation cancelled",
+        "db_allowed": "Now the code of the e command can use db",
         "p_title": "Run Python",
         "p_code": "Code",
         "p_run": "Run",
@@ -70,6 +74,10 @@ class PythonMod(loader.Module):
         "_cls_doc": "Выполнение кода на Python",
         "_cmd_doc_e": "<код> - Выполнить код на Python",
         "_cmd_doc_eval": "<код> - То же, что .e",
+        "btn_allow": "✅ Разрешить",
+        "btn_cancel": "🚫 Отмена",
+        "cancelled": "Отменено",
+        "db_allowed": "Теперь код команды e может использовать db",
         "p_title": "Выполнить Python",
         "p_code": "Код",
         "p_run": "Выполнить",
@@ -150,8 +158,9 @@ class PythonMod(loader.Module):
 
     def _hide_phone(self, text: str) -> str:
         """Mask the account's phone number in eval output (the client may have none)"""
-        phone = str(getattr(self._client, "phone", "") or "")
-        return text.replace(phone, "📵") if phone else text
+        # Telegram gives the digits only (`phone='7999...'`), people write a plus
+        phone = self._phone
+        return text.replace("+" + phone, "📵").replace(phone, "📵") if phone else text
 
     async def _p_run(self, code: str) -> str:
         self._p_code = code
@@ -168,9 +177,14 @@ class PythonMod(loader.Module):
     def _p_db(self, value: bool) -> None:
         self._db.set(main.__name__, "enable_db_eval", value)
 
+    _phone = ""
+
     async def client_ready(self, client, db):
         self._client = client
         self._db = db
+        # The real number of the account, not what was typed at the login
+        me = await client.get_me()
+        self._phone = "".join(filter(str.isdigit, getattr(me, "phone", None) or ""))
 
     def lookup(self, modname: str):
         return next(
@@ -188,11 +202,11 @@ class PythonMod(loader.Module):
         await self.ecmd(message)
 
     async def inline__close(self, call: CallbackQuery) -> None:
-        await call.answer("Operation cancelled")
+        await call.answer(self.strings("cancelled"))
         await call.delete()
 
     async def inline__allow(self, call: CallbackQuery) -> None:
-        await call.answer("Now you can access db through .e command", show_alert=True)
+        await call.answer(self.strings("db_allowed"), show_alert=True)
         self._db.set(main.__name__, "enable_db_eval", True)
         await call.delete()
 
@@ -211,10 +225,10 @@ class PythonMod(loader.Module):
                 reply_markup=[
                     [
                         {
-                            "text": "✅ Allow",
+                            "text": self.strings("btn_allow"),
                             "callback": self.inline__allow,
                         },
-                        {"text": "🚫 Cancel", "callback": self.inline__close},
+                        {"text": self.strings("btn_cancel"), "callback": self.inline__close},
                     ]
                 ],
             )

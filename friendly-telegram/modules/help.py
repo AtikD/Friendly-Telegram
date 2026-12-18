@@ -7,8 +7,6 @@
     Modified by AtikD, 2026
 """
 
-# meta pic: https://img.icons8.com/fluency/48/000000/chatbot.png
-
 import difflib
 import functools
 import inspect

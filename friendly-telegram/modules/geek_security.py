@@ -6,9 +6,6 @@
     Modified by AtikD, 2026
 """
 
-# meta pic: https://img.icons8.com/stickers/100/000000/enter-pin.png
-# scope: inline
-
 import functools
 from types import FunctionType
 from typing import List, Union
@@ -45,7 +42,7 @@ def chunks(lst: list, n: int) -> List[list]:
 
 @loader.tds
 class GeekSecurityMod(loader.Module):
-    """Control security settings (geek3.0.8alpha+)"""
+    """Control security settings"""
 
     strings = {
         "name": "GeekSecurity",
@@ -57,7 +54,7 @@ class GeekSecurityMod(loader.Module):
         "sudo": "🤵 Sudo",
         "support": "💁‍♂️ Support",
         "group_owner": "🧛‍♂️ Group owner",
-        "group_admin_add_admins": "👨‍💻 Admin (add members)",
+        "group_admin_add_admins": "👨‍💻 Admin (add admins)",
         "group_admin_change_info": "👨‍💻 Admin (change info)",
         "group_admin_ban_users": "👨‍💻 Admin (ban)",
         "group_admin_delete_messages": "👨‍💻 Admin (delete msgs)",
@@ -95,7 +92,10 @@ class GeekSecurityMod(loader.Module):
         "p_you": "you, always an owner",
         "p_owner_note": "Full access, including code execution. Like .owneradd",
         "p_sudo_note": "Most commands, but not the owner-only ones. Like .sudoadd",
-        "p_support_note": "Only commands allowed for support. Like .supportadd",
+        "p_support_note": (
+            "Only commands allowed for support, and only after Support is turned on "
+            "in Allowed globally below. Like .supportadd"
+        ),
         "p_user": "Add user",
         "p_user_ph": "id or @username",
         "p_add": "Add",
@@ -157,7 +157,7 @@ class GeekSecurityMod(loader.Module):
         "sudo": "🤵 Sudo",
         "support": "💁‍♂️ Поддержка",
         "group_owner": "🧛‍♂️ Владелец группы",
-        "group_admin_add_admins": "👨‍💻 Админ (добавляет участников)",
+        "group_admin_add_admins": "👨‍💻 Админ (назначает админов)",
         "group_admin_change_info": "👨‍💻 Админ (меняет инфо)",
         "group_admin_ban_users": "👨‍💻 Админ (баны)",
         "group_admin_delete_messages": "👨‍💻 Админ (удаление)",
@@ -169,7 +169,10 @@ class GeekSecurityMod(loader.Module):
         "p_you": "вы, всегда владелец",
         "p_owner_note": "Полный доступ, включая выполнение кода. Как .owneradd",
         "p_sudo_note": "Большинство команд, кроме доступных только владельцу. Как .sudoadd",
-        "p_support_note": "Только команды для поддержки. Как .supportadd",
+        "p_support_note": (
+            "Только команды для поддержки, и только после включения «Поддержка» "
+            "в «Разрешено глобально» ниже. Как .supportadd"
+        ),
         "p_user": "Добавить пользователя",
         "p_user_ph": "ID или @username",
         "p_add": "Добавить",
@@ -280,6 +283,10 @@ class GeekSecurityMod(loader.Module):
             users.add(user)
         self._db.set(security.__name__, group, list(users))
         self._p_reload()
+        # Owners have the Panel button in the bot's menu
+        miniapp = getattr(self.allmodules, "miniapp", None)
+        if group == "owner" and miniapp is not None:
+            miniapp.owners_changed(self._client)
 
     def _switch_bit(self, mask: int, group: str, allowed: bool) -> int:
         """`mask` with the bit of `group` set or cleared. Shared by the page and
@@ -413,7 +420,7 @@ class GeekSecurityMod(loader.Module):
         """[command] - Configure command's security settings"""
         args = utils.get_args_raw(message).lower().strip()
         if args and args not in self.allmodules.commands:
-            await utils.answer(message, self.strings("no_command").format(args))
+            await utils.answer(message, self.strings("no_command").format(utils.escape_html(args)))
             return
 
         if not args:

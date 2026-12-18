@@ -23,6 +23,7 @@ import asyncio
 import functools
 import importlib.util
 import io
+import json
 import logging
 import os
 import random
@@ -47,6 +48,27 @@ from telethon.tl.types import (
 import git
 
 REPO_URL = "https://github.com/AtikD/Friendly-Telegram"
+
+
+def read_config() -> dict:
+    """`config.json` of the repo root as a dict. A missing or broken file is
+    `{}`: it holds only process-level settings, and a broken one mustn't
+    stop every start"""
+    path = os.path.join(os.path.dirname(get_base_dir()), "config.json")
+    try:
+        with open(path, "r") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError) as e:
+        logging.warning(f"{path} is unreadable ({e}), using defaults")
+        return {}
+
+    if not isinstance(config, dict):
+        logging.warning(f"{path} is not a JSON object, using defaults")
+        return {}
+
+    return config
 
 
 def get_platform_name():
@@ -221,7 +243,6 @@ def run_sync(func, *args, **kwargs):
 
 def run_async(loop, coro):
     """Run an async function as a non-async function, blocking till it's done"""
-    # When we bump minimum support to 3.7, use run()
     return asyncio.run_coroutine_threadsafe(coro, loop).result()
 
 
@@ -300,7 +321,7 @@ async def answer(message, response, **kwargs):
             response = grep(response)
         txt, ent = parse_mode.parse(response)
 
-        if len(txt) >= 4096:
+        if len(txt) > 4096:
             file = io.BytesIO(txt.encode("utf-8"))
             file.name = "command_result.txt"
 

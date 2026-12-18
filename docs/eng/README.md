@@ -51,7 +51,7 @@ uv sync --no-dev --extra speedups
 uv run --no-dev python -m friendly-telegram
 ```
 
-Flags: `--setup` (configurator), `--no-miniapp` (no panel), `--no-inline` (no inline bot), `--port N` (panel port). All of them: `--help`.
+Flags: `--no-miniapp` (no panel), `--no-inline` (no inline bot; the panel is opened from it, so there is no panel either), `--port N` (panel port), `--data-root DIR` (where sessions and `api_token.txt` are; databases and `config.json` stay in the userbot's folder). All of them: `--help`.
 
 ## Service
 

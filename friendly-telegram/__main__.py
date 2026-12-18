@@ -15,11 +15,11 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #    Modded by GeekTG Team
+#    Modified by AtikD, 2026
 
 """Initial entrypoint"""
 
 import sys
-import getpass
 import os
 
 # Sessions (full access to the account), api_token.txt and the database
@@ -27,24 +27,31 @@ import os
 if os.name == "posix":
     os.umask(0o077)
 
-if getpass.getuser() == "root" and "--root" not in sys.argv:
+# By the uid: a user without a passwd entry (a container) has no name
+if os.name == "posix" and os.geteuid() == 0 and "--root" not in sys.argv:
     print("!" * 30)
     print("NEVER EVER RUN USERBOT FROM ROOT")
-    print("THIS IS THE THREAD FOR NOT ONLY YOUR DATA, ")
+    print("THIS IS THE THREAT FOR NOT ONLY YOUR DATA, ")
     print("BUT ALSO FOR YOUR DEVICE ITSELF!")
     print("!" * 30)
     print()
     print("TYPE force_insecure TO IGNORE THIS WARNING")
     print("TYPE ANYTHING ELSE TO EXIT:")
-    if input("> ").lower() != "force_insecure":
+    try:
+        answer = input("> ")
+    except EOFError:  # no terminal (a service): nobody can type it
+        answer = ""
+    if answer.lower() != "force_insecure":
         sys.exit(1)
 
 if sys.version_info < (3, 10, 0):
     print("Error: you must use at least Python version 3.10.0")  # pragma: no cover
+    sys.exit(1)
 elif __package__ != "friendly-telegram":  # In case they did python __main__.py
     print(
         "Error: you cannot run this as a script; you must execute as a package"
     )  # pragma: no cover
+    sys.exit(1)
 else:
     from . import log
 
@@ -55,8 +62,8 @@ else:
         print(
             f"Error: dependency is missing ({e.name}).\n"
             "Install dependencies with uv and start the userbot through it:\n"
-            "    uv sync\n"
-            "    uv run python -m friendly-telegram"
+            "    uv sync --frozen --inexact --no-dev --extra speedups\n"
+            "    uv run --no-dev python -m friendly-telegram"
         )
         sys.exit(1)
 

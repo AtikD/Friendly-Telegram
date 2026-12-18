@@ -7,9 +7,6 @@
     Modified by AtikD, 2026
 """
 
-# meta pic: https://img.icons8.com/pastel-glyph/344/sun-glasses--v2.png
-# scope: inline
-# scope: geektg_only
 # meta developer: @hikariatama
 
 import functools
@@ -54,6 +51,12 @@ class GeekSettingsMod(loader.Module):
         "saved": "Configuration value saved!",
         "updating": "Your userbot is being updated...",
         "restarting": "Your userbot is being restarted...",
+        "state_on": "on",
+        "state_off": "off",
+        "btn_update": "🪂 Update",
+        "btn_restart": "🔄 Restart",
+        "btn_cancel": "🚫 Cancel",
+        "btn_close": "😌 Close menu",
         "p_general": "General",
         "p_prefix": "Command prefix",
         "p_nonick_doc": "In groups, accept commands of other users (sudo, support) without @username after the command",
@@ -113,6 +116,12 @@ class GeekSettingsMod(loader.Module):
         "saved": "Настройка сохранена!",
         "updating": "Юзербот обновляется...",
         "restarting": "Юзербот перезапускается...",
+        "state_on": "вкл",
+        "state_off": "выкл",
+        "btn_update": "🪂 Обновить",
+        "btn_restart": "🔄 Перезапустить",
+        "btn_cancel": "🚫 Отмена",
+        "btn_close": "😌 Закрыть меню",
         "p_general": "Основное",
         "p_prefix": "Префикс команд",
         "p_nonick_doc": "В группах принимать команды других пользователей (sudo, support) без @username после команды",
@@ -152,9 +161,9 @@ class GeekSettingsMod(loader.Module):
         """List current watchers"""
         watchers, disabled_watchers = self.get_watchers()
         watchers = [
-            f"♻️ {_}" for _ in watchers if _ not in list(disabled_watchers.keys())
+            f"♻️ {utils.escape_html(_)}" for _ in watchers if _ not in list(disabled_watchers.keys())
         ]
-        watchers += [f"💢 {k} {v}" for k, v in disabled_watchers.items()]
+        watchers += [f"💢 {utils.escape_html(k)} {utils.escape_html(str(v))}" for k, v in disabled_watchers.items()]
         await utils.answer(
             message, self.strings("watchers").format("\n".join(watchers))
         )
@@ -168,7 +177,7 @@ class GeekSettingsMod(loader.Module):
         watchers, disabled_watchers = self.get_watchers()
 
         if args.lower() not in [_.lower() for _ in watchers]:
-            return await utils.answer(message, self.strings("mod404").format(args))
+            return await utils.answer(message, self.strings("mod404").format(utils.escape_html(args)))
 
         args = [_ for _ in watchers if _.lower() == args.lower()][0]
 
@@ -227,7 +236,7 @@ class GeekSettingsMod(loader.Module):
         watchers, disabled_watchers = self.get_watchers()
 
         if args.lower() not in [_.lower() for _ in watchers]:
-            return await utils.answer(message, self.strings("mod404").format(args))
+            return await utils.answer(message, self.strings("mod404").format(utils.escape_html(args)))
 
         args = [_ for _ in watchers if _.lower() == args.lower()][0]
 
@@ -263,7 +272,9 @@ class GeekSettingsMod(loader.Module):
             return await utils.answer(message, self.strings("no_reply"))
 
         on = self._nonick_toggle("nonickusers", reply.sender_id)
-        await utils.answer(message, self.strings("user_nn").format("on" if on else "off"))
+        await utils.answer(
+            message, self.strings("user_nn").format(self.strings("state_on" if on else "state_off"))
+        )
 
     async def nonickcmdcmd(self, message: Message) -> None:
         """<command> - Toggle: this command works without @username even with NoNick off"""
@@ -271,13 +282,18 @@ class GeekSettingsMod(loader.Module):
         if not args:
             return await utils.answer(message, self.strings("no_cmd"))
 
+        # With or without the prefix, in any case: like the panel's field
+        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
+        args = (args[len(prefix):] if args.startswith(prefix) else args).lower()
         if args not in self.allmodules.commands:
             return await utils.answer(message, self.strings("cmd404"))
 
         on = self._nonick_toggle("nonickcmds", args)
-        prefix = self._db.get(main.__name__, "command_prefix", False) or "."
         await utils.answer(
-            message, self.strings("cmd_nn").format(utils.escape_html(prefix + args), "on" if on else "off")
+            message,
+            self.strings("cmd_nn").format(
+                utils.escape_html(prefix + args), self.strings("state_on" if on else "state_off")
+            ),
         )
 
     async def inline__setting(self, call: CallbackQuery, key: str, state: bool) -> None:
@@ -302,8 +318,8 @@ class GeekSettingsMod(loader.Module):
                 self.strings("confirm_update"),
                 reply_markup=[
                     [
-                        {"text": "🪂 Update", "callback": self.inline__update},
-                        {"text": "🚫 Cancel", "callback": self.inline__close},
+                        {"text": self.strings("btn_update"), "callback": self.inline__update},
+                        {"text": self.strings("btn_cancel"), "callback": self.inline__close},
                     ]
                 ],
             )
@@ -322,8 +338,8 @@ class GeekSettingsMod(loader.Module):
                 self.strings("confirm_restart"),
                 reply_markup=[
                     [
-                        {"text": "🔄 Restart", "callback": self.inline__restart},
-                        {"text": "🚫 Cancel", "callback": self.inline__close},
+                        {"text": self.strings("btn_restart"), "callback": self.inline__restart},
+                        {"text": self.strings("btn_cancel"), "callback": self.inline__close},
                     ]
                 ],
             )
@@ -349,13 +365,13 @@ class GeekSettingsMod(loader.Module):
             ],
             [
                 {
-                    "text": "🔄 Restart",
+                    "text": self.strings("btn_restart"),
                     "callback": self.inline__restart,
                     "args": (True,),
                 },
-                {"text": "🪂 Update", "callback": self.inline__update, "args": (True,)},
+                {"text": self.strings("btn_update"), "callback": self.inline__update, "args": (True,)},
             ],
-            [{"text": "😌 Close menu", "callback": self.inline__close}],
+            [{"text": self.strings("btn_close"), "callback": self.inline__close}],
         ]
 
     # ---------------------------------------------------------- mini app page

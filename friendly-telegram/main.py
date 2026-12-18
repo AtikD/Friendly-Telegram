@@ -33,7 +33,6 @@ import time
 from telethon import TelegramClient, events
 from telethon.errors.rpcerrorlist import (
     PhoneNumberInvalidError,
-    MessageNotModifiedError,
     ApiIdInvalidError,
     AuthKeyDuplicatedError,
 )
@@ -52,43 +51,24 @@ __version__ = (3, 4, 0)
 
 # Repo root: sessions, `api_token.txt` and the database live here
 BASE_DIR = os.path.dirname(utils.get_base_dir())
-# Process-level settings (see `loader.use_fs_for_modules` too)
+# Process-level settings, read by `utils.read_config`
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
 
-def run_config(db, data_root, phone=None, modules=None):
-    """Load configurator.py"""
+def run_config(data_root):
+    """Ask for the API id and hash in the console (configurator.py)"""
     from . import configurator
 
-    return configurator.run(db, data_root, phone, phone is None, modules)
-
-
-def _read_config() -> dict:
-    """`config.json` as a dict. A missing or broken file is `{}`: it holds
-    only process-level settings, and a broken one mustn't stop every start"""
-    try:
-        with open(CONFIG_PATH, "r") as f:
-            config = json.load(f)
-    except FileNotFoundError:
-        return {}
-    except (ValueError, OSError) as e:
-        logging.warning(f"{CONFIG_PATH} is unreadable ({e}), using defaults")
-        return {}
-
-    if not isinstance(config, dict):
-        logging.warning(f"{CONFIG_PATH} is not a JSON object, using defaults")
-        return {}
-
-    return config
+    return configurator.run(data_root)
 
 
 def get_config_key(key):
     """Parse and return key from config"""
-    return _read_config().get(key, False)
+    return utils.read_config().get(key, False)
 
 
 def save_config_key(key, value):
-    config = _read_config()
+    config = utils.read_config()
     if key in config and config[key] == value:
         return True  # Don't rewrite the file for nothing
 
@@ -139,7 +119,6 @@ def gen_port():
 def parse_arguments():
     """Parse the arguments"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--setup", "-s", action="store_true")
     parser.add_argument(
         "--port", dest="port", action="store", default=gen_port(), type=int
     )
@@ -154,8 +133,6 @@ def parse_arguments():
         action="store_false",
         help="Don't start the control panel (Telegram Mini App) and its tunnel",
     )
-    # Web panel was removed. The flag is accepted, so old systemd units still work
-    parser.add_argument("--no-web", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--data-root",
         dest="data_root",
@@ -232,8 +209,13 @@ def get_phones(arguments):
 
     authtoken = {}
     if arguments.tokens:
+        # A string session (--token) takes the place of a phone, in order
         for token in arguments.tokens:
-            phone = sorted(filter(lambda phone: ":" not in phone, phones.values()))[0]
+            if not phones:
+                logging.critical("--token needs a --phone (or a session file) for every token")
+                sys.exit(1)
+
+            phone = sorted(phones)[0]
             del phones[phone]
             authtoken[phone] = token
 
@@ -244,8 +226,8 @@ def get_api_token(arguments, use_default_app=False):
     """Get API Token from disk or environment"""
     api_token_type = collections.namedtuple("api_token", ("ID", "HASH"))
 
-    # Allow user to use default API credintials
-    # These are android ones
+    # Allow user to use default API credentials
+    # These are the ones of Telegram Desktop
     if use_default_app:
         return api_token_type(2040, "b18441a1ff607e10a989891a5462e627")
 
@@ -257,7 +239,8 @@ def get_api_token(arguments, use_default_app=False):
                 "api_token.txt",
             )
         ) as f:
-            api_token = api_token_type(*[line.strip() for line in f.readlines()])
+            # Two lines; an empty one at the end is not a third value
+            api_token = api_token_type(*[line.strip() for line in f if line.strip()][:2])
     except FileNotFoundError:
         try:
             api_token = api_token_type(os.environ["api_id"], os.environ["api_hash"])
@@ -287,6 +270,10 @@ def get_proxy(arguments):
 # Exit code for "login is needed": the systemd unit, the Docker entrypoint
 # and run.ps1 don't restart on it
 EXIT_NEED_LOGIN = 78
+# Exit code for "stopped by `.cleanbots`" (another userbot of the account
+# keeps working): the same three don't restart on it, or the two would
+# answer every command twice again
+EXIT_STOPPED = 76
 # Exit code for "start me again" on Windows, where `os.execl` can't replace
 # the process: run.ps1 starts the userbot again (see `updater.restart`)
 EXIT_RESTART = 75
@@ -296,7 +283,7 @@ def need_login(reason):
     """Login needs a terminal: stop instead of waiting for input forever"""
     logging.critical(
         f"{reason}. Log in from the console: stop the userbot, run "
-        "`uv run python -m friendly-telegram` in its directory "
+        "`uv run --no-dev python -m friendly-telegram` in its directory "
         "(or re-run the installer), then start the userbot again"
     )
     sys.exit(EXIT_NEED_LOGIN)
@@ -308,7 +295,7 @@ def bad_api_token(arguments, interactive):
     if not interactive:
         need_login("Telegram rejected the API id/hash")
 
-    run_config({}, arguments.data_root)
+    run_config(arguments.data_root)
 
 
 def install_stop_handlers(loop, clients):
@@ -389,8 +376,6 @@ def main():  # noqa: C901
     api_token = get_api_token(arguments, arguments.default_app)
     proxy, conn = get_proxy(arguments)
 
-    save_config_key("port", arguments.port)
-
     interactive = sys.stdin.isatty()
 
     while api_token is None:
@@ -400,7 +385,7 @@ def main():  # noqa: C901
         if not interactive:
             need_login("API ID and hash are not set")
 
-        run_config({}, arguments.data_root)
+        run_config(arguments.data_root)
         api_token = get_api_token(arguments)
 
     if authtoken:
@@ -465,14 +450,10 @@ def main():  # noqa: C901
             clients.append(client)
         except sqlite3.OperationalError as ex:
             print(
-                f"Error initialising phone"
-                f"{(phone or 'unknown')} {','.join(ex.args)}\n"  # noqa
-                ": this is probably your fault."
-                "Try checking that this is"
-                "the only instance running and"
-                "that the session is not copied."
-                "If that doesn't help, delete the file named"
-                f"'friendly-telegram-{phone if phone else ''}.session'"
+                f"Can't open the session of {phone or 'the account'}: {', '.join(map(str, ex.args))}.\n"  # noqa: T001
+                "Check that this is the only instance running and that the session "
+                "file is not a copy of a running one. If that doesn't help, delete "
+                f"'{os.path.basename(session)}.session' and log in again."
             )
             continue
         except AuthKeyDuplicatedError:
@@ -497,7 +478,7 @@ def main():  # noqa: C901
             return
         except PhoneNumberInvalidError:
             print(
-                "Please check the phone number."
+                "Please check the phone number. "
                 "Use international format (+XX...)"  # noqa: T001
                 " and don't put spaces in it."
             )
@@ -511,8 +492,20 @@ def main():  # noqa: C901
         )
     )
 
+    if phones and not clients:
+        # Every session failed (the reasons are above). Not 0: that would
+        # look like a normal stop to the supervisor
+        logging.critical("No account could be started")
+        sys.exit(1)
+
     panel = None
-    if arguments.miniapp and clients:
+    # The panel is opened from the inline bot and checks its token: without
+    # the bot (--no-inline) nobody could get in, so no server and no tunnel
+    if arguments.miniapp and arguments.use_inline and clients:
+        # Kept for the next starts: the panel's address behind a reverse
+        # proxy must not change. Only here, so a start that runs nothing
+        # (--no-auth) doesn't touch config.json
+        save_config_key("port", arguments.port)
         # The environment wins over config.json: Docker sets them for an own
         # domain served by the Caddy container (docker-compose.yml)
         panel = MiniApp(
@@ -540,6 +533,22 @@ def main():  # noqa: C901
     if not all(started):
         # Not 0: the supervisor (systemd, run.ps1) must start it again
         sys.exit(1)
+
+    if clients and all(getattr(client, "stopped_as_duplicate", False) for client in clients):
+        # Every account of this process lost to another userbot: stay down.
+        # If only some did, the rest worked on and this is an ordinary exit
+        sys.exit(EXIT_STOPPED)
+
+
+async def stop_duplicate(client):
+    """Stop the account of `client` for good: another userbot runs on the
+    same account (`.cleanbots`). Other accounts of the process work on"""
+    logging.critical(
+        f"Account {getattr(client, 'phone', None) or 'unknown'} is stopped by .cleanbots: "
+        "another userbot keeps working on it. Remove that one before starting this again"
+    )
+    client.stopped_as_duplicate = True
+    await client.disconnect()
 
 
 def upstream_ref(repo) -> str:
@@ -639,56 +648,12 @@ async def amain_wrapper(client, *args, **kwargs):
 
 async def amain(client, allclients, panel, arguments):
     """Entrypoint for async init, run once for each user"""
-    setup = arguments.setup
     parser = HTMLParser()
     client.parse_mode = parser
     parser.start(client)
     # Already started: `main()` and `async with client` in `amain_wrapper`
 
-    handlers = logging.getLogger().handlers
-    db = backend.CloudBackend(client)
-
-    if setup:
-        await db.init()
-        jdb = await db.do_download()
-
-        try:
-            pdb = json.loads(jdb)
-        except (json.decoder.JSONDecodeError, TypeError):
-            pdb = {}
-
-        modules = loader.Modules(arguments.use_inline)
-        babelfish = Translator([], [])
-        await babelfish.init(client)
-        modules.register_all()
-        fdb = frontend.Database(db, True)
-        await fdb.init()
-        modules.send_config(fdb, babelfish)
-        await modules.send_ready(
-            client, fdb, allclients
-        )  # Allow normal init even in setup
-
-        for handler in handlers:
-            handler.setLevel(50)
-
-        pdb = run_config(
-            pdb,
-            arguments.data_root,
-            getattr(client, "phone", "Unknown Number"),
-            modules,
-        )
-
-        if pdb is None:
-            return  # Nothing to save
-
-        try:
-            await db.do_upload(json.dumps(pdb))
-        except MessageNotModifiedError:
-            pass
-
-        return
-
-    db = frontend.Database(db)
+    db = frontend.Database(backend.CloudBackend(client))
     await db.init()
 
     try:
