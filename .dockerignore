@@ -1,0 +1,21 @@
+# Secrets and state of the host's installation never go into the image
+*.session*
+api_token.txt
+config.json
+config-*.json*
+database-*.json
+data/
+friendly-telegram/loaded_modules/
+friendly-telegram/api_token.py
+
+# Local environment and tools
+.venv/
+**/__pycache__/
+*.pyc
+.cache/
+.claude/
+.impeccable/
+.idea/
+.vscode/
+tests/
+*.log

@@ -1,0 +1,21 @@
+# First login (asks for API id/hash, phone and code in the terminal):
+#     docker compose build
+#     docker compose run --rm userbot --no-miniapp
+# then, after the userbot has started, Ctrl+C and:
+#     docker compose up -d
+#
+# Code, .venv, sessions and databases are in the `data` volume, see Dockerfile.
+
+services:
+  userbot:
+    build: .
+    image: friendly-telegram
+    init: true
+    restart: unless-stopped
+    # SIGTERM makes the userbot disconnect and save the database
+    stop_grace_period: 30s
+    volumes:
+      - data:/app
+
+volumes:
+  data:
