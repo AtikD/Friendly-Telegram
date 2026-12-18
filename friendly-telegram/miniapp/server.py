@@ -52,8 +52,10 @@ logger = logging.getLogger(__name__)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 START_TIME = time.time()
-# initData is regenerated every time the mini app is opened
-INIT_DATA_MAX_AGE = 24 * 60 * 60
+# initData is regenerated every time the mini app is opened, so a stolen one
+# (proxy logs, another device) is good only for this long. A panel left open
+# longer asks to be reopened
+INIT_DATA_MAX_AGE = 60 * 60
 # Sites of modules: only own files and Telegram's script, nothing inline, so
 # a name or a text of another person can't become code on the panel's origin.
 # No `frame-ancestors`: Telegram Web opens mini apps in an iframe

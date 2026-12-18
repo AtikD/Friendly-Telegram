@@ -21,7 +21,7 @@ The panel needs the inline bot: with the `--no-inline` flag it can't be opened, 
 
 Only owners: the userbot account itself and users in the `owner` group (GeekSecurity module). Telegram signs every panel request (`initData`), and the server checks the signature. Everyone else sees "You are not an owner of this userbot", even if they have the link. If you open the panel address in a regular browser, it asks you to open it from Telegram.
 
-Login data is valid for 24 hours. If the panel has been open longer, close it and open it again.
+Login data is valid for an hour. If the panel has been open longer, close it and open it again.
 
 ## Tabs
 
@@ -600,7 +600,7 @@ class SecretMod(loader.Module):
 ### Who opened it: `viewer`
 
 - `viewer` is the visitor's Telegram ID. Telegram's signature confirms it, so it can't be faked. The page script sends the signature itself, in the `Authorization: tma <initData>` header (see `SCRIPT` above).
-- `None` means there is no such header: the page was opened in a regular browser, or the signature is older than 24 hours or forged.
+- `None` means there is no such header: the page was opened in a regular browser, or the signature is older than an hour or forged.
 - **The module checks access**, and on every data file, not only on the page.
 
 ### Links
