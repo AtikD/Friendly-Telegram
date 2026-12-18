@@ -7,7 +7,7 @@ license = "AGPL-3.0-or-later"
 requires-python = ">=3.10"
 dependencies = [
     # Telegram connection (MTProto)
-    "telethon==1.45.0",
+    "telethon==1.46.0",
     # Inline buttons support (Bot API)
     "aiogram>=3.31.0,<4",
     # Mini app server (Telegram Web App)
