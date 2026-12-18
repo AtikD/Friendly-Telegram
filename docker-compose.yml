@@ -59,6 +59,12 @@ services:
       - "127.0.0.1:${PANEL_PORT:-}:8080"
     volumes:
       - data:/app
+    logging: &logging
+      # Docker keeps the whole output otherwise: it would fill the disk
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   caddy:
     image: caddy:2
@@ -71,6 +77,7 @@ services:
       - "443:443/udp"
     volumes:
       - caddy:/data  # certificates: not requested again after a restart
+    logging: *logging
     depends_on:
       - userbot
 
