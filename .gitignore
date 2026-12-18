@@ -29,3 +29,5 @@ docker-compose.override.yml
 *.jpeg
 *.webp
 *.webm
+# Docker Compose settings of this server (panel domain)
+.env

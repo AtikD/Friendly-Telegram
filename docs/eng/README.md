@@ -57,11 +57,16 @@ Never run two copies with the same session: Telegram revokes it.
 
 Open it from the inline bot: the **Panel** menu button, or `/start` → **Control panel**. It shows the status, module menus and settings, and logs, and can restart and update the userbot.
 
-It works over a free Cloudflare tunnel, no domain needed. For your own domain, proxy HTTPS to `127.0.0.1:<port>` and add to `config.json`:
+It works over a free Cloudflare tunnel, no domain needed.
 
-```json
-"miniapp_url": "https://panel.example.com"
+Own domain in Docker: put a `.env` next to `docker-compose.yml`, and `docker compose up -d` also starts Caddy with an HTTPS certificate:
+
 ```
+MINIAPP_URL=https://panel.example.com
+COMPOSE_PROFILES=domain
+```
+
+Own domain on a server: Caddy or nginx in front of the panel and `"miniapp_url": "https://panel.example.com"` in `config.json`. Examples for both are in the [mini app guide](miniapp.md#panel-address).
 
 ## Updating
 

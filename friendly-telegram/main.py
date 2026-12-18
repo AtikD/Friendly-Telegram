@@ -119,7 +119,11 @@ def _port_in_use(port):
 
 
 def gen_port():
-    """Local port of mini app server: saved in config or random free one"""
+    """Local port of mini app server: MINIAPP_PORT (Docker), saved in config
+    or random free one"""
+    if os.environ.get("MINIAPP_PORT"):
+        return int(os.environ["MINIAPP_PORT"])
+
     port = get_config_key("port")
     if port:
         return port
@@ -463,7 +467,13 @@ def main():  # noqa: C901
 
     panel = None
     if arguments.miniapp and clients:
-        panel = MiniApp(arguments.port, url=get_config_key("miniapp_url"))
+        # The environment wins over config.json: Docker sets them for an own
+        # domain served by the Caddy container (docker-compose.yml)
+        panel = MiniApp(
+            arguments.port,
+            url=os.environ.get("MINIAPP_URL") or get_config_key("miniapp_url"),
+            host=os.environ.get("MINIAPP_HOST") or "127.0.0.1",
+        )
         try:
             loop.run_until_complete(panel.start())
         except OSError:

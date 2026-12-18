@@ -57,11 +57,16 @@ sudo systemctl start friendly-telegram
 
 Открывается из инлайн-бота: кнопка меню **Панель** или `/start` → **Панель управления**. В ней статус, меню и настройки модулей, логи, перезапуск и обновление.
 
-Работает через бесплатный туннель Cloudflare, домен не нужен. Для своего домена проксируйте HTTPS на `127.0.0.1:<порт>` и добавьте в `config.json`:
+Работает через бесплатный туннель Cloudflare, домен не нужен.
 
-```json
-"miniapp_url": "https://panel.example.com"
+Свой домен в Docker: положите рядом с `docker-compose.yml` файл `.env`, и `docker compose up -d` поднимет ещё и Caddy с HTTPS-сертификатом:
+
 ```
+MINIAPP_URL=https://panel.example.com
+COMPOSE_PROFILES=domain
+```
+
+Свой домен на сервере: Caddy или nginx перед панелью и `"miniapp_url": "https://panel.example.com"` в `config.json`. Примеры для обоих — в [руководстве по панели](miniapp.md#адрес-панели).
 
 ## Обновление
 

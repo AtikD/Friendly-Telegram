@@ -5,6 +5,14 @@
 #     docker compose up -d
 #
 # Code, .venv, sessions and databases are in the `data` volume, see Dockerfile.
+#
+# Panel address. Without settings it is a free Cloudflare quick tunnel.
+# For an own domain, point its DNS A record to this server and put into `.env`
+# next to this file:
+#     MINIAPP_URL=https://panel.example.com
+#     COMPOSE_PROFILES=domain
+# Then `docker compose up -d` also starts Caddy, which gets the HTTPS
+# certificate by itself (ports 80 and 443 must be free and open).
 
 services:
   userbot:
@@ -14,8 +22,30 @@ services:
     restart: unless-stopped
     # SIGTERM makes the userbot disconnect and save the database
     stop_grace_period: 30s
+    environment:
+      MINIAPP_URL: ${MINIAPP_URL:-}
+      # Only with an own domain the panel listens beyond the container's
+      # loopback: Caddy reaches it over the compose network. The port isn't
+      # published, and every API request needs Telegram's signed initData
+      MINIAPP_HOST: ${MINIAPP_URL:+0.0.0.0}
+      MINIAPP_PORT: "8080"
     volumes:
       - data:/app
 
+  caddy:
+    image: caddy:2
+    profiles: [domain]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from "${MINIAPP_URL:-}" --to userbot:8080
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy:/data  # certificates: not requested again after a restart
+    depends_on:
+      - userbot
+
 volumes:
   data:
+  caddy:

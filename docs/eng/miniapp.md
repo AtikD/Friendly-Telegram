@@ -40,15 +40,48 @@ The panel and the userbot share one language: the "Language" choice on the "Stat
 
 ## Panel address
 
-The panel server listens only on `127.0.0.1:<port>`. The port is stored in `config.json` in the repository root (key `port`). On the first start a free random port is chosen; the `--port N` flag sets a different one and saves it too.
+The panel server listens only on `127.0.0.1:<port>` (in Docker with an own domain, also on the containers' internal network, for Caddy). The port is stored in `config.json` in the repository root (key `port`). On the first start a free random port is chosen; the `--port N` flag sets a different one and saves it too.
 
 **Cloudflare quick tunnel** (default). The userbot starts `cloudflared` and gets an address like `https://….trycloudflare.com`. The address changes after every restart, but the bot's menu button is updated automatically. `install.sh` puts `cloudflared` into `~/.local/bin`. If it is missing, there is a warning in the log and the panel has no address.
 
-**Own domain.** Set up an HTTPS proxy (for example, nginx) to `http://127.0.0.1:<port>` and add to `config.json`:
+**Own domain.** Point the domain's A record to the server, put an HTTPS proxy to `127.0.0.1:<port>` in front of the panel and add to `config.json`:
 
 ```json
 {"miniapp_url": "https://panel.example.com"}
 ```
+
+The port is the `port` key in `config.json`, or set it with `--port`.
+
+Caddy gets and renews the certificate by itself. `/etc/caddy/Caddyfile`:
+
+```
+panel.example.com {
+    reverse_proxy 127.0.0.1:<port>
+}
+```
+
+nginx: first a plain server on port 80, then `sudo certbot --nginx -d panel.example.com` adds HTTPS and renewal.
+
+```nginx
+server {
+    listen 80;
+    server_name panel.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:<port>;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+In Docker no proxy setup is needed. Put a `.env` file next to `docker-compose.yml`:
+
+```
+MINIAPP_URL=https://panel.example.com
+COMPOSE_PROFILES=domain
+```
+
+`docker compose up -d` then starts a Caddy container next to the userbot, which gets the certificate by itself. Ports 80 and 443 must be free and open. Without `.env` the panel uses the tunnel.
 
 After a restart `cloudflared` isn't started, and the address is permanent. The address must start with `https://`, otherwise there is an error in the log and the panel falls back to the tunnel. It is one address for all accounts of the process: the panel tells accounts apart by the bot it was opened from.
 

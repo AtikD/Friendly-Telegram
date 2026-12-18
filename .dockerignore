@@ -19,3 +19,4 @@ friendly-telegram/api_token.py
 .vscode/
 tests/
 *.log
+.env

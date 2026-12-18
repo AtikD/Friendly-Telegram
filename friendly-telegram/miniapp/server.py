@@ -1,6 +1,7 @@
 """Telegram Mini App: control panel of the userbot inside its inline bot
 
-The server listens only on 127.0.0.1, the public HTTPS url is given by
+The server listens on 127.0.0.1 (in Docker with an own domain, on the
+compose network for the Caddy container), the public HTTPS url is given by
 Cloudflare quick tunnel or is an own domain (`miniapp_url` in config.json).
 Static files are public, but every `/api/` request
 must carry Telegram `initData` (header `Authorization: tma <initData>`):
@@ -277,9 +278,11 @@ class ApiError(Exception):
 
 
 class MiniApp:
-    def __init__(self, port, tunnel=None, url=None):
-        """`url`: own https url of the panel, a quick tunnel is used without it"""
+    def __init__(self, port, tunnel=None, url=None, host="127.0.0.1"):
+        """`url`: own https url of the panel, a quick tunnel is used without it.
+        `host`: interface to listen on, 0.0.0.0 only inside a container"""
         self.port = port
+        self.host = host
         self.accounts = {}
         if url and not str(url).startswith("https://"):
             logger.error("miniapp_url must start with https://, using a quick tunnel instead")
@@ -346,9 +349,10 @@ class MiniApp:
     async def start(self):
         self._runner = web.AppRunner(self.app, access_log=None)
         await self._runner.setup()
-        # Only local access: the outside world reaches it through the tunnel
-        await web.TCPSite(self._runner, "127.0.0.1", self.port).start()
-        logger.info(f"Mini app server is listening on 127.0.0.1:{self.port}")
+        # Only local access: the outside world reaches it through the tunnel or
+        # the own domain's reverse proxy
+        await web.TCPSite(self._runner, self.host, self.port).start()
+        logger.info(f"Mini app server is listening on {self.host}:{self.port}")
         self.tunnel.start()
 
     async def stop(self):
