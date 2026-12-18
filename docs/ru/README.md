@@ -14,6 +14,24 @@ bash <(curl -Ls https://github.com/AtikD/Friendly-Telegram/raw/master/install.sh
 
 Параметры: `--dir <путь>` (папка установки, по умолчанию `~/Friendly-Telegram`), `--no-service` (без сервиса systemd).
 
+## Windows
+
+В PowerShell, от обычного пользователя:
+
+```powershell
+irm https://github.com/AtikD/Friendly-Telegram/raw/master/install.ps1 | iex
+```
+
+Установщик поставит Git (через winget), uv и cloudflared и откроет окно для входа в Telegram. Когда юзербот покажет там баннер, закройте окно: дальше он работает как задача планировщика `Friendly-Telegram`, которая запускает его и при входе в Windows.
+
+```powershell
+Get-Content -Wait ~\Friendly-Telegram\userbot.log   # логи
+Stop-ScheduledTask Friendly-Telegram                # остановить
+Start-ScheduledTask Friendly-Telegram               # запустить
+```
+
+Чтобы войти заново, остановите задачу, выполните `powershell -ExecutionPolicy Bypass -File run.ps1` в `~\Friendly-Telegram`, войдите, нажмите `Ctrl+C` и запустите задачу. Параметры: `-Dir <путь>` (папка установки), `-NoTask` (без задачи планировщика); чтобы их передать, запустите `& ([scriptblock]::Create((irm https://github.com/AtikD/Friendly-Telegram/raw/master/install.ps1))) -NoTask`.
+
 ## Docker
 
 ```bash

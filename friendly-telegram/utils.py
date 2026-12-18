@@ -51,7 +51,7 @@ REPO_URL = "https://github.com/AtikD/Friendly-Telegram"
 
 def get_platform_name():
     """Get the name of the platform we're running on"""
-    return "📻 VDS"
+    return "🪟 Windows" if os.name == "nt" else "📻 VDS"
 
 
 def get_args(message):

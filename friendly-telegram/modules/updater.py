@@ -246,6 +246,11 @@ class UpdaterMod(loader.Module):
         installed by modules (`# requires: ...`). cryptg (`speedups`) may have
         no wheel for the platform, so without it is the fallback. Returns
         `True` on success"""
+        if under_launcher():
+            # Windows locks the files of loaded extensions (e.g. cryptg), so
+            # run.ps1 runs `uv sync` before the next start instead
+            return True
+
         logger.debug("Installing new requirements...")
         uv = utils.get_uv()
         if uv is None:
@@ -393,9 +398,21 @@ def pull_changed_deps(repo: Repo) -> bool:
     )
 
 
+def under_launcher() -> bool:
+    """Started by run.ps1 (Windows): it restarts the userbot and installs
+    the dependencies before each start"""
+    return os.name == "nt" and os.environ.get("FTG_LAUNCHER_PID", "").isdigit()
+
+
 def restart(*argv):
     # `execl` keeps children alive, so stop the mini app tunnel explicitly
     miniapp.kill_all()
+    if under_launcher():
+        # On Windows `execl` starts a new process and exits, so Task
+        # Scheduler would lose it. The database is already saved: this runs
+        # at exit, after the clients have stopped
+        os._exit(main.EXIT_RESTART)
+
     os.execl(  # skipcq: BAN-B606
         sys.executable,  # skipcq: BAN-B606
         sys.executable,  # skipcq: BAN-B606

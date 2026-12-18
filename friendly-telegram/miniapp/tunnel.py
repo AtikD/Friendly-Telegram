@@ -26,11 +26,12 @@ _processes = set()
 
 
 def find_cloudflared():
-    """Path to cloudflared binary: in PATH or in ~/.local/bin (install.sh puts it there)"""
+    """Path to cloudflared binary: in PATH or in ~/.local/bin (install.sh and
+    install.ps1 put it there)"""
     if path := shutil.which("cloudflared"):
         return path
 
-    local = os.path.expanduser("~/.local/bin/cloudflared")
+    local = os.path.expanduser("~/.local/bin/cloudflared" + (".exe" if os.name == "nt" else ""))
     return local if os.access(local, os.X_OK) else None
 
 
@@ -95,7 +96,7 @@ class CloudflareTunnel:
         if not self.available:
             logger.warning(
                 "cloudflared is not installed, mini app has no public url. "
-                "Re-run install.sh or put cloudflared binary to ~/.local/bin"
+                "Re-run the installer or put cloudflared binary to ~/.local/bin"
             )
             return
 

@@ -17,6 +17,7 @@ api_token.txt
 .coverage
 .vscode/
 ftg-install.log
+userbot.log*
 config.ini
 .cache
 config-*.json*

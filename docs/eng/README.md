@@ -14,6 +14,24 @@ The installer sets everything up, asks for the API ID and hash ([my.telegram.org
 
 Options: `--dir <path>` (install directory, `~/Friendly-Telegram` by default), `--no-service` (no systemd service).
 
+## Windows
+
+In PowerShell, as a regular user:
+
+```powershell
+irm https://github.com/AtikD/Friendly-Telegram/raw/master/install.ps1 | iex
+```
+
+The installer sets up Git (with winget), uv and cloudflared, and opens a window to log in to Telegram. When the userbot prints its banner there, close the window: the userbot keeps running as the `Friendly-Telegram` scheduled task, which also starts it when you log on to Windows.
+
+```powershell
+Get-Content -Wait ~\Friendly-Telegram\userbot.log   # logs
+Stop-ScheduledTask Friendly-Telegram                # stop
+Start-ScheduledTask Friendly-Telegram               # start
+```
+
+To log in again, stop the task, run `powershell -ExecutionPolicy Bypass -File run.ps1` in `~\Friendly-Telegram`, log in, press `Ctrl+C` and start the task. Options: `-Dir <path>` (install directory), `-NoTask` (no scheduled task); to pass them, run `& ([scriptblock]::Create((irm https://github.com/AtikD/Friendly-Telegram/raw/master/install.ps1))) -NoTask`.
+
 ## Docker
 
 ```bash

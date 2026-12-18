@@ -1,4 +1,4 @@
-# The project runs on Linux VPS: keep LF line endings everywhere,
-# otherwise bash fails on `\r` in install.sh
+# Keep LF line endings everywhere, also in Windows checkouts: bash fails on
+# `\r` in install.sh, PowerShell and Python read LF files fine
 * text=auto eol=lf
 *.png binary

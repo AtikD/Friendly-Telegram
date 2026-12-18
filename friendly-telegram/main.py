@@ -280,16 +280,20 @@ def get_proxy(arguments):
     return None, ConnectionTcpFull
 
 
-# Exit code for "login is needed": systemd unit doesn't restart on it
+# Exit code for "login is needed": the systemd unit, the Docker entrypoint
+# and run.ps1 don't restart on it
 EXIT_NEED_LOGIN = 78
+# Exit code for "start me again" on Windows, where `os.execl` can't replace
+# the process: run.ps1 starts the userbot again (see `updater.restart`)
+EXIT_RESTART = 75
 
 
 def need_login(reason):
     """Login needs a terminal: stop instead of waiting for input forever"""
     logging.critical(
-        f"{reason}. Log in from the console: stop the service, run "
-        "`uv run python -m friendly-telegram` in the userbot directory "
-        "(or re-run install.sh), then start the service again"
+        f"{reason}. Log in from the console: stop the userbot, run "
+        "`uv run python -m friendly-telegram` in its directory "
+        "(or re-run the installer), then start the userbot again"
     )
     sys.exit(EXIT_NEED_LOGIN)
 
@@ -304,11 +308,34 @@ def install_stop_handlers(loop, clients):
         for client in clients:
             asyncio.ensure_future(client.disconnect())
 
-    for sig in (signal.SIGTERM, signal.SIGINT):
+    signals = [signal.SIGTERM, signal.SIGINT]
+    if hasattr(signal, "SIGBREAK"):  # Windows: Ctrl+Break, closing the console
+        signals.append(signal.SIGBREAK)
+
+    for sig in signals:
         try:
             loop.add_signal_handler(sig, stop)
-        except (NotImplementedError, RuntimeError):
+        except NotImplementedError:
+            # Windows event loops have no signal handlers
+            signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop))
+        except RuntimeError:
             pass
+
+    # Windows has no SIGTERM to stop a process properly. run.ps1 passes its
+    # pid: when Task Scheduler stops the task, the launcher is killed and
+    # the userbot stops after it
+    launcher = os.environ.get("FTG_LAUNCHER_PID", "")
+    if not launcher.isdigit():
+        return None
+
+    async def watch_launcher():
+        while loader._pid_alive(int(launcher)):  # skipcq: PYL-W0212
+            await asyncio.sleep(2)
+
+        logging.warning("The launcher has exited, stopping")
+        stop()
+
+    return loop.create_task(watch_launcher())
 
 
 class SuperList(list):
@@ -480,10 +507,13 @@ def main():  # noqa: C901
             logging.exception("Can't start mini app server, panel is disabled")
             panel = None
 
-    install_stop_handlers(loop, clients)
+    watcher = install_stop_handlers(loop, clients)
 
     loops = [amain_wrapper(client, clients, panel, arguments) for client in clients]
     loop.run_until_complete(asyncio.gather(*loops))
+
+    if watcher is not None:
+        watcher.cancel()
 
     if panel is not None:
         loop.run_until_complete(panel.stop())
