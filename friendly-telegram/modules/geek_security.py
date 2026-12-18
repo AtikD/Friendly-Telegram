@@ -76,6 +76,13 @@ class GeekSecurityMod(loader.Module):
         "sudo_removed": '🤵‍♀️ <b><a href="tg://user?id={}">{}</a> removed from group </b><code>sudo</code>',
         "support_removed": '🙋‍♂️ <b><a href="tg://user?id={}">{}</a> removed from group </b><code>support</code>',
         "no_user": "🚫 <b>Specify user to permit</b>",
+        "group_usage": (
+            "❓ <b>Usage:</b>\n<code>{prefix}{group}</code> - the list\n"
+            "<code>{prefix}{group} add &lt;user&gt;</code> - add\n"
+            "<code>{prefix}{group} rm &lt;user&gt;</code> - remove\n"
+            "The user is an id, @username or a reply to their message"
+        ),
+        "owners_only": "🚫 <b>Only owners can change the groups</b>",
         "not_a_user": "🚫 <b>Specified entity is not a user</b>",
         "li": '⦿ <b><a href="tg://user?id={}">{}</a></b>',
         "warning": (
@@ -90,11 +97,11 @@ class GeekSecurityMod(loader.Module):
         "perm_set": "Security value set!",
         "mask_set": "Bounding mask value set!",
         "p_you": "you, always an owner",
-        "p_owner_note": "Full access, including code execution. Like {prefix}owneradd",
-        "p_sudo_note": "Most commands, but not the owner-only ones. Like {prefix}sudoadd",
+        "p_owner_note": "Full access, including code execution. Like {prefix}owner add",
+        "p_sudo_note": "Most commands, but not the owner-only ones. Like {prefix}sudo add",
         "p_support_note": (
             "Only commands allowed for support, and only after Support is turned on "
-            "in Allowed globally below. Like {prefix}supportadd"
+            "in Allowed globally below. Like {prefix}support add"
         ),
         "p_user": "Add user",
         "p_user_ph": "id or @username",
@@ -115,15 +122,16 @@ class GeekSecurityMod(loader.Module):
     strings_ru = {
         "_cls_doc": "Права доступа к командам",
         "_cmd_doc_security": "[команда] - Настроить, кому доступна команда",
-        "_cmd_doc_sudoadd": "<пользователь> - Добавить в группу sudo",
-        "_cmd_doc_owneradd": "<пользователь> - Добавить в группу owner",
-        "_cmd_doc_supportadd": "<пользователь> - Добавить в группу support",
-        "_cmd_doc_sudorm": "<пользователь> - Убрать из группы sudo",
-        "_cmd_doc_ownerrm": "<пользователь> - Убрать из группы owner",
-        "_cmd_doc_supportrm": "<пользователь> - Убрать из группы support",
-        "_cmd_doc_sudolist": "Показать группу sudo",
-        "_cmd_doc_ownerlist": "Показать группу owner",
-        "_cmd_doc_supportlist": "Показать группу support",
+        "_cmd_doc_owner": "[add|rm <пользователь>] - Владельцы: полный доступ, включая выполнение кода. Без аргументов — список",
+        "_cmd_doc_sudo": "[add|rm <пользователь>] - Sudo: большинство команд, кроме доступных только владельцу. Без аргументов — список",
+        "_cmd_doc_support": "[add|rm <пользователь>] - Поддержка: только разрешённые для неё команды. Без аргументов — список",
+        "group_usage": (
+            "❓ <b>Как пользоваться:</b>\n<code>{prefix}{group}</code> — список\n"
+            "<code>{prefix}{group} add &lt;пользователь&gt;</code> — добавить\n"
+            "<code>{prefix}{group} rm &lt;пользователь&gt;</code> — убрать\n"
+            "Пользователь — ID, @username или ответ на его сообщение"
+        ),
+        "owners_only": "🚫 <b>Менять группы может только владелец</b>",
         "no_command": "🚫 <b>Команда </b><code>{}</code><b> не найдена!</b>",
         "permissions": "🔐 <b>Здесь можно настроить права для </b><code>{}{}</code>",
         "close_menu": "🙈 Закрыть меню",
@@ -167,11 +175,11 @@ class GeekSecurityMod(loader.Module):
         "group_member": "👥 Участник группы",
         "pm": "🤙 В личке",
         "p_you": "вы, всегда владелец",
-        "p_owner_note": "Полный доступ, включая выполнение кода. Как {prefix}owneradd",
-        "p_sudo_note": "Большинство команд, кроме доступных только владельцу. Как {prefix}sudoadd",
+        "p_owner_note": "Полный доступ, включая выполнение кода. Как {prefix}owner add",
+        "p_sudo_note": "Большинство команд, кроме доступных только владельцу. Как {prefix}sudo add",
         "p_support_note": (
             "Только команды для поддержки, и только после включения «Поддержка» "
-            "в «Разрешено глобально» ниже. Как {prefix}supportadd"
+            "в «Разрешено глобально» ниже. Как {prefix}support add"
         ),
         "p_user": "Добавить пользователя",
         "p_user_ph": "ID или @username",
@@ -446,9 +454,9 @@ class GeekSecurityMod(loader.Module):
             ttl=5 * 60,
         )
 
-    async def _resolve_user(self, message: Message) -> None:
+    async def _resolve_user(self, message: Message, args: str) -> None:
+        """The user in `args` (id or @username) or of the replied message"""
         reply = await message.get_reply_message()
-        args = utils.get_args_raw(message)
 
         if not args and not reply:
             await utils.answer(message, self.strings("no_user"))
@@ -488,9 +496,10 @@ class GeekSecurityMod(loader.Module):
         group: str,
         confirmed: bool = False,
         user: int = None,
+        args: str = "",
     ) -> None:
         if user is None:
-            user = await self._resolve_user(message)
+            user = await self._resolve_user(message, args)
             if not user:
                 return
 
@@ -535,8 +544,8 @@ class GeekSecurityMod(loader.Module):
         else:
             await message.edit(m)
 
-    async def _remove_from_group(self, message: Message, group: str) -> None:
-        user = await self._resolve_user(message)
+    async def _remove_from_group(self, message: Message, group: str, args: str) -> None:
+        user = await self._resolve_user(message, args)
         if not user:
             return
 
@@ -576,46 +585,42 @@ class GeekSecurityMod(loader.Module):
         else:
             await utils.answer(message, self.strings(f"no_{group}"))
 
-    # Changing groups is owner-only: otherwise `sudo` could add itself to
-    # `owner` and get owner-only commands like `.e` (code execution)
-    @loader.owner
-    async def sudoaddcmd(self, message: Message) -> None:
-        """<user> - Add user to `sudo`"""
-        await self._add_to_group(message, "sudo")
+    def _is_owner(self, user_id: int) -> bool:
+        return user_id == self._me or user_id in self._db.get(security.__name__, "owner", [])
 
-    @loader.owner
-    async def owneraddcmd(self, message: Message) -> None:
-        """<user> - Add user to `owner`"""
-        await self._add_to_group(message, "owner")
+    async def _group_command(self, message: Message, group: str) -> None:
+        """`add <user>`, `rm <user>` or the list. Lists are for owner and
+        sudo, changes only for owners: otherwise `sudo` could add itself to
+        `owner` and get owner-only commands like `.e` (code execution)"""
+        action, _, args = utils.get_args_raw(message).strip().partition(" ")
+        action = action.lower()
+        if action in ("", "list"):
+            await self._list_group(message, group)
+            return
 
-    @loader.owner
-    async def supportaddcmd(self, message: Message) -> None:
-        """<user> - Add user to `support`"""
-        await self._add_to_group(message, "support")
+        if action not in ("add", "rm"):
+            await utils.answer(message, self.strings("group_usage", message).format(
+                prefix=utils.escape_html(utils.get_prefix(self._db)), group=group,
+            ))
+            return
 
-    @loader.owner
-    async def sudormcmd(self, message: Message) -> None:
-        """<user> - Remove user from `sudo`"""
-        await self._remove_from_group(message, "sudo")
+        if not self._is_owner(message.sender_id):
+            await utils.answer(message, self.strings("owners_only", message))
+            return
 
-    @loader.owner
-    async def ownerrmcmd(self, message: Message) -> None:
-        """<user> - Remove user from `owner`"""
-        await self._remove_from_group(message, "owner")
+        if action == "add":
+            await self._add_to_group(message, group, args=args.strip())
+        else:
+            await self._remove_from_group(message, group, args.strip())
 
-    @loader.owner
-    async def supportrmcmd(self, message: Message) -> None:
-        """<user> - Remove user from `support`"""
-        await self._remove_from_group(message, "support")
+    async def ownercmd(self, message: Message) -> None:
+        """[add|rm <user>] - Owners: full access, including code execution. Without arguments: the list"""
+        await self._group_command(message, "owner")
 
-    async def sudolistcmd(self, message: Message) -> None:
-        """List users in `sudo`"""
-        await self._list_group(message, "sudo")
+    async def sudocmd(self, message: Message) -> None:
+        """[add|rm <user>] - Sudo: most commands, but not the owner-only ones. Without arguments: the list"""
+        await self._group_command(message, "sudo")
 
-    async def ownerlistcmd(self, message: Message) -> None:
-        """List users in `owner`"""
-        await self._list_group(message, "owner")
-
-    async def supportlistcmd(self, message: Message) -> None:
-        """List users in `support`"""
-        await self._list_group(message, "support")
+    async def supportcmd(self, message: Message) -> None:
+        """[add|rm <user>] - Support: only commands allowed for support. Without arguments: the list"""
+        await self._group_command(message, "support")

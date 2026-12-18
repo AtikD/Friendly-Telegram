@@ -156,7 +156,7 @@ Not only you can call a command. Decorators from `loader` set who can:
 | `@loader.pm` | owner, sudo and anyone in a private chat |
 | `@loader.unrestricted` | everyone |
 
-- owner is the account itself and users from `.owneradd`, sudo is users from `.sudoadd`, support is users from `.supportadd`.
+- owner is the account itself and users from `.owner add`, sudo is users from `.sudo add`, support is users from `.support add`.
 - All groups except owner and sudo are turned off globally by default: `@loader.group_member` starts letting group members in only after the owner turns this group on in `.security` (or on the GeekSecurity module page in the panel).
 - The owner can override the rights of a single command: `.security <command>`.
 - Mark with `@loader.owner` anything that can give owner rights or run code (managing rights, loading modules, restoring the database, running code). Otherwise sudo gets owner rights.
