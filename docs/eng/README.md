@@ -19,6 +19,13 @@ docker compose up -d
 
 Logs: `docker compose logs -f`. Stop the container before any `docker compose run`.
 
+Own domain for the panel (the address stays the same across restarts): before `docker compose up -d`, create `.env` next to `docker-compose.yml`. Compose starts Caddy, which gets the certificate itself. The domain's A record must point to the server, and ports 80 and 443 must be open. If the server already has nginx, see [the panel](miniapp.md#panel-address).
+
+```
+MINIAPP_URL=https://panel.example.com
+COMPOSE_PROFILES=domain
+```
+
 ## Linux server
 
 As a regular user with sudo:
@@ -27,9 +34,11 @@ As a regular user with sudo:
 bash <(curl -Ls https://github.com/AtikD/Friendly-Telegram/raw/master/install.sh)
 ```
 
-The installer sets everything up, asks for the API ID and hash and logs in to Telegram. When the userbot prints its banner, press `Ctrl+C`: it keeps running as the `friendly-telegram` service.
+The installer sets everything up, asks for a domain for the panel and for the API ID and hash, and logs in to Telegram. When the userbot prints its banner, press `Ctrl+C`: it keeps running as the `friendly-telegram` service.
 
-Options: `--dir <path>` (install directory, `~/Friendly-Telegram` by default), `--no-service` (no systemd service).
+The domain is optional. Without it the panel opens at a free Cloudflare address that changes on every restart. With your own domain the address stays the same: the installer sets up Caddy, which gets the certificate itself. The domain's A record must point to the server, and ports 80 and 443 must be open.
+
+Options: `--dir <path>` (install directory, `~/Friendly-Telegram` by default), `--no-service` (no systemd service), `--domain <name>` (the panel's domain, without the question), `--no-domain` (no domain and no question).
 
 ## Windows
 

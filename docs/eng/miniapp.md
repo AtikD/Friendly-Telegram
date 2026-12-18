@@ -44,7 +44,7 @@ The panel server listens only on `127.0.0.1:<port>` (in Docker with an own domai
 
 **Cloudflare quick tunnel** (default). The userbot starts `cloudflared` and gets an address like `https://….trycloudflare.com`. The address changes after every restart, but the bot's menu button is updated automatically. `install.sh` puts `cloudflared` into `~/.local/bin`. If it is missing, there is a warning in the log and the panel has no address.
 
-**Own domain.** Point the domain's A record to the server, put an HTTPS proxy to `127.0.0.1:<port>` in front of the panel and add to `config.json`:
+**Own domain.** `install.sh` sets it up itself: it asks for the domain (or takes `--domain`), saves `miniapp_url` and a fixed port in `config.json`, and puts Caddy in front of the panel. If the server already has a web server, the installer doesn't touch it and prints what to add. By hand: point the domain's A record to the server, put an HTTPS proxy to `127.0.0.1:<port>` in front of the panel and add to `config.json`:
 
 ```json
 {"miniapp_url": "https://panel.example.com"}

@@ -24,15 +24,20 @@
 #   (console) -> systemd service
 #
 # Control panel is a Telegram Mini App in the userbot's inline bot. Its public
-# HTTPS url is given by Cloudflare quick tunnel (cloudflared), no domain and
-# no open ports are needed.
+# HTTPS url is given by Cloudflare quick tunnel (cloudflared): no domain and
+# no open ports are needed, but the url changes on every restart. With an own
+# domain the url stays: the installer asks for one, saves it in config.json
+# and puts Caddy in front of the panel (it gets the certificate itself).
 #
 # Usage (as a regular user with sudo, recommended):
 #   bash <(curl -Ls https://github.com/AtikD/Friendly-Telegram/raw/master/install.sh)
 #
 # Options:
-#   --dir <path>   install directory (default: ~/Friendly-Telegram)
-#   --no-service   don't create systemd service
+#   --dir <path>       install directory (default: ~/Friendly-Telegram)
+#   --no-service       don't create systemd service
+#   --domain <name>    own domain for the panel, e.g. panel.example.com (its
+#                      A record points to this server, ports 80 and 443 open)
+#   --no-domain        don't ask for a domain: the panel uses a quick tunnel
 #   any other arguments are passed to the userbot on the first run (the login)
 #   only: the service starts it without arguments. So --data-root is refused,
 #   the service wouldn't find the session made there
@@ -46,6 +51,8 @@ LOG="$(mktemp -t ftg-install.XXXXXX.log)"
 INSTALL_DIR=""
 CREATE_SERVICE="yes"
 FIRST_RUN_ARGS=()
+DOMAIN=""
+ASK_DOMAIN="yes"
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -53,6 +60,10 @@ while [ $# -gt 0 ]; do
 			[ $# -ge 2 ] || { printf -- '--dir needs a path\n' >&2; exit 1; }
 			INSTALL_DIR="$2"; shift 2 ;;
 		--no-service) CREATE_SERVICE="no"; shift ;;
+		--domain)
+			[ $# -ge 2 ] || { printf -- '--domain needs a name\n' >&2; exit 1; }
+			DOMAIN="$2"; ASK_DOMAIN="no"; shift 2 ;;
+		--no-domain) DOMAIN=""; ASK_DOMAIN="no"; shift ;;
 		--data-root|--data-root=*)
 			printf -- '--data-root is not supported by the installer: the service starts the userbot without it\n' >&2
 			exit 1 ;;
@@ -106,6 +117,41 @@ ROOT_FLAG=()
 if [ "$RUN_USER" = "root" ]; then
 	warn "Userbot will run as root. It is safer to install it as a regular user with sudo."
 	ROOT_FLAG=(--root)
+fi
+
+# `https://panel.example.com/` -> `panel.example.com`; empty if it isn't a
+# domain name (an IP can't get a certificate from Let's Encrypt here)
+normalize_domain() {
+	local name
+	name="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+	name="${name#http://}"
+	name="${name#https://}"
+	name="${name%%/*}"
+	if [[ "$name" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]]; then
+		printf '%s' "$name"
+	fi
+}
+
+if [ -n "$DOMAIN" ]; then
+	NAME="$(normalize_domain "$DOMAIN")"
+	[ -n "$NAME" ] || die "'$DOMAIN' is not a domain name, e.g. panel.example.com."
+	DOMAIN="$NAME"
+elif [ "$ASK_DOMAIN" = "yes" ] && [ -t 0 ] &&
+	! grep -qs '"miniapp_url"' "$INSTALL_DIR/config.json"; then
+	# Asked before the long part, so the rest goes without questions
+	printf 'The panel opens at a free Cloudflare address that changes on every restart.\n'
+	printf 'An own domain keeps it the same; its A record must point to this server,\n'
+	printf 'and ports 80 and 443 must be open. Caddy is installed for HTTPS.\n'
+	while :; do
+		read -r -p 'Domain for the panel (empty: no domain): ' DOMAIN || DOMAIN=""
+		[ -z "$DOMAIN" ] && break
+		NAME="$(normalize_domain "$DOMAIN")"
+		if [ -n "$NAME" ]; then
+			DOMAIN="$NAME"
+			break
+		fi
+		printf "'%s' is not a domain name, e.g. panel.example.com\n" "$DOMAIN"
+	done
 fi
 
 ##############################################################################
@@ -216,6 +262,130 @@ info "Installing dependencies (uv also installs suitable Python)..."
 	die "Dependencies installation failed."
 
 PYTHON="$INSTALL_DIR/.venv/bin/python"
+
+##############################################################################
+
+# Own domain: config.json gets `miniapp_url` and a fixed `port`, Caddy proxies
+# the domain to that port and gets the certificate. An existing web server's
+# config isn't touched (except Caddy's, which only gets a block appended):
+# then the installer prints what to add.
+PANEL_PORT=""
+CADDYFILE="/etc/caddy/Caddyfile"
+
+save_domain_config() {
+	# The port that is there stays: a proxy may already point to it
+	(cd "$INSTALL_DIR" && as_user "$PYTHON" - "https://$DOMAIN" <<'PY'
+import json, os, random, socket, sys
+
+try:
+    with open("config.json", encoding="utf-8") as f:
+        config = json.load(f)
+    if not isinstance(config, dict):
+        config = {}
+except (OSError, ValueError):
+    config = {}
+
+
+def busy(port):
+    with socket.socket() as sock:
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+port = config.get("port")
+if not isinstance(port, int):
+    port = random.randint(20000, 60000)
+    while busy(port):
+        port = random.randint(20000, 60000)
+config.update(miniapp_url=sys.argv[1], port=port)
+with open("config.json.tmp", "w", encoding="utf-8") as f:
+    json.dump(config, f, indent=4)
+os.chmod("config.json.tmp", 0o600)
+os.replace("config.json.tmp", "config.json")
+print(port)
+PY
+	)
+}
+
+install_caddy() {
+	if command -v apt-get >/dev/null; then
+		quiet $SUDO apt-get update
+		quiet $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y caddy
+	elif command -v dnf >/dev/null; then
+		quiet $SUDO dnf install -y caddy
+	elif command -v pacman >/dev/null; then
+		quiet $SUDO pacman -S --noconfirm --needed caddy
+	else
+		return 1
+	fi
+}
+
+# Something already serves 80 or 443 (nginx, Apache, another Caddy setup)
+web_ports_busy() {
+	command -v ss >/dev/null && ss -Hltn 'sport = :80 or sport = :443' 2>/dev/null | grep -q .
+}
+
+print_proxy_hint() {
+	warn "Point $DOMAIN to the panel in your web server: HTTPS proxy to http://127.0.0.1:$PANEL_PORT"
+	printf '    Caddy (%s):\n        %s {\n            reverse_proxy 127.0.0.1:%s\n        }\n' \
+		"$CADDYFILE" "$DOMAIN" "$PANEL_PORT"
+	printf '    nginx: proxy_pass http://127.0.0.1:%s; then sudo certbot --nginx -d %s\n' \
+		"$PANEL_PORT" "$DOMAIN"
+}
+
+setup_caddy() {
+	if grep -qsE "^[[:space:]]*(https?://)?${DOMAIN//./\\.}([[:space:]:,{]|$)" "$CADDYFILE"; then
+		info "Caddy already serves $DOMAIN."
+		return 0
+	fi
+
+	local backup="$CADDYFILE.bak-$(date +%Y%m%d%H%M%S)"
+	[ -e "$CADDYFILE" ] && $SUDO cp -p "$CADDYFILE" "$backup"
+	local block
+	block="$(printf '%s {\n\treverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PANEL_PORT")"
+	if [ ! -s "$CADDYFILE" ] || grep -q '/usr/share/caddy' "$CADDYFILE"; then
+		# The package's welcome page on :80 only: replaced, the backup stays
+		printf '%s\n' "$block" | $SUDO tee "$CADDYFILE" >/dev/null
+	else
+		printf '\n%s\n' "$block" | $SUDO tee -a "$CADDYFILE" >/dev/null
+	fi
+
+	if ! quiet $SUDO caddy validate --config "$CADDYFILE" --adapter caddyfile; then
+		[ -e "$backup" ] && $SUDO cp -p "$backup" "$CADDYFILE"
+		warn "Caddy didn't accept the new $CADDYFILE (see $LOG), the old one is back."
+		KEEP_LOG="yes"
+		return 1
+	fi
+
+	if [ -d /run/systemd/system ]; then
+		quiet $SUDO systemctl enable caddy
+		# reload keeps the other sites up; a stopped Caddy needs a start
+		quiet $SUDO systemctl reload-or-restart caddy || {
+			warn "Caddy didn't start: sudo journalctl -u caddy"
+			return 1
+		}
+	else
+		warn "systemd is not running here: start Caddy yourself (caddy run --config $CADDYFILE)."
+		return 0
+	fi
+	info "Caddy serves https://$DOMAIN (the certificate comes on the first request)."
+}
+
+if [ -n "$DOMAIN" ]; then
+	info "Setting up the panel at https://$DOMAIN..."
+	PANEL_PORT="$(save_domain_config)" || die "Can't write $INSTALL_DIR/config.json."
+	if command -v caddy >/dev/null; then
+		setup_caddy || print_proxy_hint
+	elif web_ports_busy || command -v nginx >/dev/null; then
+		print_proxy_hint
+	elif install_caddy && command -v caddy >/dev/null; then
+		setup_caddy || print_proxy_hint
+	else
+		warn "Caddy couldn't be installed from the package manager (see $LOG)."
+		KEEP_LOG="yes"
+		print_proxy_hint
+	fi
+	printf '    DNS: the A record of %s must point to this server, ports 80 and 443 open.\n' "$DOMAIN"
+fi
 
 ##############################################################################
 
