@@ -146,7 +146,6 @@ def parse_arguments():
     parser.add_argument("--token", "-t", action="append", dest="tokens")
     parser.add_argument("--no-nickname", "-nn", dest="no_nickname", action="store_true")
     parser.add_argument("--no-inline", dest="use_inline", action="store_false")
-    parser.add_argument("--default-app", "-da", dest="default_app", action="store_true")
     parser.add_argument(
         "--no-miniapp",
         dest="miniapp",
@@ -242,16 +241,11 @@ def get_phones(arguments):
     return phones, authtoken
 
 
-def get_api_token(arguments, use_default_app=False):
+def get_api_token(arguments):
     """Get API Token from disk or environment"""
     api_token_type = collections.namedtuple("api_token", ("ID", "HASH"))
 
-    # Allow user to use default API credentials
-    # These are the ones of Telegram Desktop
-    if use_default_app:
-        return api_token_type(2040, "b18441a1ff607e10a989891a5462e627")
-
-    # Try to retrieve credintials from file, or from env vars
+    # Try to retrieve credentials from file, or from env vars
     try:
         with open(
             os.path.join(
@@ -394,7 +388,7 @@ def main():  # noqa: C901
 
     clients = SuperList()
     phones, authtoken = get_phones(arguments)
-    api_token = get_api_token(arguments, arguments.default_app)
+    api_token = get_api_token(arguments)
     proxy, conn = get_proxy(arguments)
 
     interactive = has_console()
