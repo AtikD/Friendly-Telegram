@@ -53,6 +53,7 @@ module defines `miniapp_public(path, viewer)`, see `Content` below.
 import asyncio
 import inspect
 import math
+import re
 import time
 from dataclasses import dataclass
 
@@ -210,6 +211,41 @@ def select(id, label, value, options, on_change, doc=None):
     )
 
 
+# Ready colors of `color`, if the module doesn't name its own
+COLORS = ("#ffffff", "#8e8e93", "#000000", "#e5484d", "#f5a623", "#30a46c", "#2481cc", "#8e4ec6")
+COLOR_RE = re.compile(r"#[0-9a-f]{6}")
+
+
+def color(id, label, value, on_change, presets=COLORS, doc=None):
+    """Choice of a color: ready ones (`presets`) and the system palette for
+    any other. Colors are "#rrggbb", `on_change(value: str)` gets a lowercase
+    one"""
+    value = str(value).lower()
+    presets = [str(preset).lower() for preset in presets]
+    for one in (value, *presets):
+        if not COLOR_RE.fullmatch(one):
+            raise ValueError(f"Color must be #rrggbb, not {one!r}")
+
+    return _widget("color", id=id, label=str(label), value=value, presets=presets, doc=doc, _callback=on_change)
+
+
+def image(id, load, alt="", version=None, height=200):
+    """Picture, e.g. a preview of the settings. `load()` returns PNG, JPEG,
+    WEBP or GIF bytes, may be async and is called after the page is shown, so
+    a slow picture doesn't hold the page. `version`: any value, the picture is
+    loaded again only when it changes (None: every time the page is shown).
+    `height`: of the block in pixels, the picture is fitted into it. `load`
+    may raise `UIError("text")`, the text is shown instead of the picture"""
+    return _widget(
+        "image",
+        id=id,
+        alt=str(alt),
+        version=None if version is None else str(version),
+        height=int(height),
+        _load=load,
+    )
+
+
 def button(id, label, on_click, style="default", confirm=None):
     """Action button. `style`: default, primary or danger.
     `confirm` asks the user before `on_click()` is called"""
@@ -296,7 +332,14 @@ async def resolve_user(
 
 # ---------------------------------------------------------------- used by the server
 
-INTERACTIVE = {"toggle", "input", "select", "button", "item"}
+INTERACTIVE = {"toggle", "input", "select", "color", "button", "item"}
+# Pictures the panel shows, by their first bytes. No SVG: it's a document
+IMAGE_TYPES = (
+    (re.compile(rb"\x89PNG\r\n\x1a\n"), "image/png"),
+    (re.compile(rb"\xff\xd8\xff"), "image/jpeg"),
+    (re.compile(rb"RIFF.{4}WEBP", re.DOTALL), "image/webp"),
+    (re.compile(rb"GIF8[79]a"), "image/gif"),
+)
 
 
 async def render(module):
@@ -351,6 +394,26 @@ def find(sections, widget_id):
     return None
 
 
+async def load_image(sections, widget_id):
+    """`(bytes, type)` of the `image` widget with this id, None if there is
+    no such widget"""
+    widgets = (w for s in sections for w in s["items"] if w["type"] == "image")
+    widget = next((w for w in widgets if str(w["id"]) == widget_id), None)
+    if widget is None:
+        return None
+
+    data = widget["_load"]()
+    if inspect.isawaitable(data):
+        data = await data
+
+    data = bytes(data or b"")
+    for start, mime in IMAGE_TYPES:
+        if start.match(data):
+            return data, mime
+
+    raise UIError("There is no picture")
+
+
 def coerce(widget, value):
     """Check `value` sent by the panel and convert it to the widget's type"""
     kind = widget["type"]
@@ -368,6 +431,12 @@ def coerce(widget, value):
     if kind == "select":
         if value not in {o["value"] for o in widget["options"]}:
             raise UIError("Unknown option")
+        return value
+
+    if kind == "color":
+        value = value.lower()
+        if not COLOR_RE.fullmatch(value):
+            raise UIError("Color must be #rrggbb")
         return value
 
     if widget.get("max_length") and len(value) > widget["max_length"]:

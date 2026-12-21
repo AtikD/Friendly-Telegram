@@ -116,6 +116,7 @@ const I18N = {
     "module.unloaded": ({ name }) => `${name} unloaded`,
     "module.unload_locked": "This module can't be unloaded here: without it the userbot couldn't restart, update or install modules.",
     "module.unsupported": ({ type }) => `Unsupported widget: ${type}`,
+    "color.custom": "Another color",
     "config.save": "Save",
     "config.reset": "Reset",
     "config.default": ({ value }) => `Default: ${value}`,
@@ -209,6 +210,7 @@ const I18N = {
     "module.unloaded": ({ name }) => `${name} выгружен`,
     "module.unload_locked": "Этот модуль нельзя выгрузить здесь: без него юзербот не сможет перезапуститься, обновиться и установить модули.",
     "module.unsupported": ({ type }) => `Неизвестный виджет: ${type}`,
+    "color.custom": "Другой цвет",
     "config.save": "Сохранить",
     "config.reset": "Сбросить",
     "config.default": ({ value }) => `По умолчанию: ${value}`,
@@ -326,7 +328,8 @@ function tgCall(method, ...args) {
 
 class AccessError extends Error {}
 
-async function api(path, { method = "GET", body } = {}) {
+// `blob`: the answer is a file, not JSON (errors are JSON anyway)
+async function api(path, { method = "GET", body, blob = false } = {}) {
   const res = await fetch(path, {
     method,
     headers: {
@@ -337,6 +340,8 @@ async function api(path, { method = "GET", body } = {}) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
+
+  if (blob && res.ok) return res.blob();
 
   let data = {};
   try {
@@ -1282,8 +1287,96 @@ function labelBlock(text, doc, forId) {
   );
 }
 
+// Ready colors and the system palette. The palette's circle has a rainbow
+// edge and shows the current color, also when it isn't one of the ready ones
+function renderColor(m, w, id) {
+  const labelId = `${id}-label`;
+  const custom = el("input", { type: "color", class: "swatch custom", value: w.value, "aria-label": t("color.custom") });
+  const swatches = w.presets.map((color) => {
+    const swatch = el("button", {
+      class: "swatch",
+      type: "button",
+      "aria-label": color,
+      "aria-pressed": String(color === w.value),
+      onclick: () => color !== w.value && save(color),
+    });
+    swatch.style.setProperty("--swatch", color);
+    return swatch;
+  });
+  const controls = [...swatches, custom];
+  const box = el(
+    "div",
+    { class: "option", "data-wid": w.id, role: "group", "aria-labelledby": labelId },
+    el("span", { class: "option-title", id: labelId, text: w.label }),
+    w.doc ? el("p", { class: "doc", text: w.doc }) : null,
+    el("div", { class: "swatches" }, ...controls)
+  );
+
+  function save(color) {
+    haptic.select();
+    for (const c of controls) c.disabled = true;
+    pageAction(m, w, color).catch((err) => {
+      custom.value = w.value;
+      for (const c of controls) c.disabled = false;
+      failWith(box)(err);
+    });
+  }
+
+  // "change" comes when the palette is closed, "input" on every move in it
+  custom.addEventListener("change", () => custom.value !== w.value && save(custom.value));
+  return box;
+}
+
+// Pictures already loaded, by module and widget: {version, url}. The page is
+// rendered anew after every action, the old picture stays until the new one
+const pageImages = new Map();
+
+function renderImage(m, w) {
+  const key = `${m.class}/${w.id}`;
+  const shown = pageImages.get(key);
+  const box = el("div", { class: "page-image" });
+  box.style.height = `${w.height}px`;
+  const img = el("img", { alt: w.alt });
+  if (shown) {
+    img.src = shown.url;
+    box.append(img);
+    if (w.version !== undefined && shown.version === w.version) return box;
+  }
+
+  box.classList.add(shown ? "stale" : "skeleton");
+  box.setAttribute("aria-busy", "true");
+  api(`/api/modules/${enc(m.class)}/image?id=${enc(w.id)}`, { blob: true })
+    .then(async (blob) => {
+      const url = URL.createObjectURL(blob);
+      // Decoded before it's shown: no blank frame between the two pictures
+      const next = el("img", { alt: w.alt, src: url });
+      await next.decode();
+      if (!box.isConnected) return URL.revokeObjectURL(url); // a newer page is shown
+      const old = pageImages.get(key);
+      pageImages.set(key, { version: w.version, url });
+      box.replaceChildren(next);
+      if (old) URL.revokeObjectURL(old.url);
+      if (!shown) replay(next, "fade-in");
+    })
+    .catch((err) => {
+      // The old picture would show settings which are gone. A long text makes
+      // the block higher
+      box.style.minHeight = box.style.height;
+      box.style.height = "";
+      box.replaceChildren(el("p", { class: "page-text hint", text: err.message }));
+    })
+    .finally(() => {
+      box.classList.remove("stale", "skeleton");
+      box.removeAttribute("aria-busy");
+    });
+  return box;
+}
+
 function renderWidget(m, w) {
   const id = `w-${++widgetSeq}`;
+
+  if (w.type === "color") return renderColor(m, w, id);
+  if (w.type === "image") return renderImage(m, w);
 
   if (w.type === "text") {
     if (!w.text.trim()) return null; // a blank line would be an empty stripe

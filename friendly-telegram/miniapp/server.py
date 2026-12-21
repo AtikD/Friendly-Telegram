@@ -157,6 +157,8 @@ ERRORS = {
         "Value must be true or false": "Значение должно быть true или false",
         "Value must be a string": "Значение должно быть строкой",
         "Unknown option": "Неизвестный вариант",
+        "Color must be #rrggbb": "Цвет должен быть в виде #rrggbb",
+        "There is no picture": "Картинки нет",
         "Too long: at most {limit} characters": "Слишком длинно: не больше {limit} символов",
         "Enter a user id or @username": "Введите ID пользователя или @username",
         "Can't find {value}": "Не удалось найти {value}",
@@ -367,6 +369,7 @@ class MiniApp:
         self.app.router.add_post("/api/modules/{name}/config", self.config_set)
         self.app.router.add_get("/api/modules/{name}/page", self.page_get)
         self.app.router.add_post("/api/modules/{name}/page", self.page_action)
+        self.app.router.add_get("/api/modules/{name}/image", self.page_image)
         self.app.router.add_get("/api/logs", self.logs)
         self.app.router.add_post("/api/logs/clear", self.logs_clear)
         self.app.router.add_post("/api/language", self.language_set)
@@ -967,13 +970,32 @@ class MiniApp:
         try:
             message = await ui.call(widget, ui.coerce(widget, body.get("value")))
         except ui.UIError as e:
-            # Templates of `ui` get translated, ready texts of modules pass as is
-            if not e.template:
-                raise ApiError(400, "Can't do it")
-            raise ApiError(400, e.template, **e.params)
+            raise self._ui_error(e)
 
         sections = await ui.render(module)
         return web.json_response({"ok": True, "message": message, "sections": ui.public(sections)})
+
+    async def page_image(self, request):
+        """Picture of an `ui.image` widget, loaded after the page itself"""
+        sections = await ui.render(self._page_module(request))
+        try:
+            found = await ui.load_image(sections, request.query.get("id"))
+        except ui.UIError as e:
+            raise self._ui_error(e)
+
+        if found is None:
+            raise ApiError(404, "This control is gone, the page was refreshed")
+
+        return web.Response(
+            body=found[0],
+            content_type=found[1],
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @staticmethod
+    def _ui_error(e):
+        # Templates of `ui` get translated, ready texts of modules pass as is
+        return ApiError(400, e.template, **e.params) if e.template else ApiError(400, "Can't do it")
 
     # ---------------------------------------------------------------- logs
 

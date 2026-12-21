@@ -215,6 +215,23 @@ Make an "add to the list" field with the value `""`: after a successful action t
 
 A choice of one option. `options` is a list of values (`["fast", "safe"]`) or `(value, label)` pairs. Values are converted to strings, the callback gets a `str`, and the server itself rejects a value that isn't in the list. If the current `value` isn't in `options` (not set, or the option is gone), it is shown as a disabled entry. With empty `options` the choice is disabled and labelled "empty".
 
+### `ui.color(id, label, value, on_change, presets=ui.COLORS, doc=None)`
+
+A choice of a color: circles of ready colors (`presets`) and the system palette for any other. Colors are written as `"#rrggbb"`, another format in `value` or `presets` raises `ValueError`. The callback gets a lowercase `str`, for example `"#2481cc"`.
+
+### `ui.image(id, load, alt="", version=None, height=200)`
+
+A picture, for example a preview of the settings.
+
+- `load()` takes no arguments and returns PNG, JPEG, WEBP or GIF bytes, it may be `async`. It is called after the page is shown, so a slow picture doesn't hold the page. `raise ui.UIError("text")` shows the text instead of the picture.
+- `version` is any value the picture depends on: while it stays the same, the panel doesn't load the picture again. Without `version` the picture is loaded every time the page is redrawn.
+- `height` is the height of the block in pixels, the whole picture is fitted into it. `alt` is a description for screen readers.
+
+```python
+ui.color("bg", "Background color", self._bg, self._set_bg),
+ui.image("preview", self._draw_preview, "Preview", version=self._bg),
+```
+
 ### `ui.button(id, label, on_click, style="default", confirm=None)`
 
 A full-width button. `style`: `"default"`, `"primary"` (accent) or `"danger"` (red, for deleting and resetting); any other value raises `ValueError`. `confirm` sets a question before the call. The callback is called without arguments.
@@ -364,7 +381,7 @@ The module menu (`miniapp_page`) is for what `ModuleConfig` doesn't have: lists,
 
 ## Compatibility with old versions
 
-`..miniapp` exists only in GeekTG 3.2.0+ (module sites and `ui.row(page=...)` since 3.4.0). If the module is meant only for new versions, set `# scope: geektg_min 3.2.0` (or `3.4.0`). If it must load on old ones too, make the import optional. The method itself can stay: without the panel nobody calls it.
+`..miniapp` exists only in GeekTG 3.2.0+ (module sites and `ui.row(page=...)` since 3.4.0). If the module is meant only for new versions, set `# scope: geektg_min 3.2.0` (or `3.4.0`). Not every 3.4.0 build has the `ui.color` and `ui.image` widgets, so check them with `hasattr(ui, "color")`. If the module must load on old versions too, make the import optional. The method itself can stay: without the panel nobody calls it.
 
 ```python
 from .. import loader

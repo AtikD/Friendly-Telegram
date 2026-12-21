@@ -472,6 +472,46 @@ input::placeholder, textarea::placeholder { color: var(--hint); }
   cursor: pointer;
 }
 
+.option-title { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.swatch {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--control-edge);
+  border-radius: 50%;
+  background: var(--swatch);
+  cursor: pointer;
+}
+/* The chosen one: a ring with a gap, visible around any color */
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent-text); }
+.swatch:disabled { opacity: 0.6; }
+/* `.option input` sets a field's background */
+.option .swatch.custom {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 6px;
+  background: conic-gradient(#e5484d, #f5a623, #ffe629, #30a46c, #00a2c7, #3e63dd, #8e4ec6, #e5484d);
+}
+.swatch.custom::-webkit-color-swatch-wrapper { padding: 0; }
+.swatch.custom::-webkit-color-swatch { border: 2px solid #ffffff; border-radius: 50%; }
+
+/* The height is set by the widget: nothing moves when the picture comes */
+.page-image {
+  display: flex;
+  margin: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg);
+}
+.group > .page-image::before { display: none; }
+.page-image .page-text { padding: 0; }
+.page-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.page-image.stale img { opacity: 0.5; }
+
 .page-text { padding: 12px 16px; margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .page-text.hint { color: var(--hint); font-size: 14px; }
 .page-text.mono {
