@@ -26,7 +26,6 @@ import os
 import re
 import shutil
 import sys
-import urllib
 import uuid
 import zipfile
 from importlib.abc import SourceLoader
@@ -47,7 +46,7 @@ VALID_PIP_PACKAGES = re.compile(
     r"^\s*# requires:(?: ?)((?:{url} )*(?:{url}))\s*$".format(url=VALID_URL),
     re.MULTILINE,
 )
-# Seconds to wait for the module repo, so startup can't hang
+# Seconds to wait for a module file, so startup can't hang
 HTTP_TIMEOUT = 30
 # One `uv pip install` at a time: modules are loaded concurrently on start
 _requirements_lock = asyncio.Lock()
@@ -215,9 +214,8 @@ class LoaderMod(loader.Module):
 
     strings = {
         "name": "Loader",
-        "repo_config_doc": "Fully qualified URL to a module repo",
-        "avail_header": "<b>📥 Available official modules from repo</b>",
-        "no_module": "<b>🚫 Module not available in repo.</b>",
+        "provide_url": "<b>⚠️ Provide a link to a module file (.py or .zip)</b>",
+        "no_module": "<b>🚫 There is no file at this link</b>",
         "no_file": "<b>🚫 File not found</b>",
         "no_init": "<b>🚫 This folder is not a module: it has no __init__.py</b>",
         "bad_archive": "Can't unpack the module archive, see the logs",
@@ -256,13 +254,12 @@ class LoaderMod(loader.Module):
 
     strings_ru = {
         "_cls_doc": "Загрузка модулей",
-        "_cmd_doc_dlmod": "[модуль или ссылка] - Установить модуль из репозитория\nБез аргументов покажет список",
+        "_cmd_doc_dlmod": "<ссылка> - Установить модуль по ссылке на файл",
         "_cmd_doc_loadmod": "<ответ на файл> - Загрузить модуль из файла",
         "_cmd_doc_unloadmod": "<модуль> - Выгрузить модуль",
         "_cmd_doc_clearmodules": "Удалить все установленные модули",
-        "repo_config_doc": "Полная ссылка на репозиторий модулей",
-        "avail_header": "<b>📥 Официальные модули из репозитория</b>",
-        "no_module": "<b>🚫 Такого модуля нет в репозитории</b>",
+        "provide_url": "<b>⚠️ Укажите ссылку на файл модуля (.py или .zip)</b>",
+        "no_module": "<b>🚫 По этой ссылке нет файла</b>",
         "no_file": "<b>🚫 Файл не найден</b>",
         "no_init": "<b>🚫 Эта папка не модуль: в ней нет __init__.py</b>",
         "bad_archive": "Не удалось распаковать архив модуля, смотрите логи",
@@ -324,47 +321,19 @@ class LoaderMod(loader.Module):
         self._db.set(__name__, "loaded_modules", [])
         return self.strings("p_restart")
 
-    def __init__(self):
-        super().__init__()
-        self.config = loader.ModuleConfig(
-            "MODULES_REPO",
-            "https://raw.githubusercontent.com/GeekTG/FTG-Modules/main/",
-            lambda m: self.strings("repo_config_doc", m),
-        )
-
     @loader.owner
     async def dlmodcmd(self, message: Message) -> None:
-        """Downloads and installs a module from the official module repo"""
-        if args := utils.get_args(message):
-            await self.install(args[0], await self._show_loading(message))
-        else:
-            text = utils.escape_html("\n".join(await self.get_repo_list()))
-            await utils.answer(
-                message,
-                (
-                    "<b>"
-                    + self.strings("avail_header", message)
-                    + "</b>\n"
-                    + "\n".join(f"<code>{i}</code>" for i in sorted(text.split("\n")))
-                ),
-            )
+        """<link> - Install a module by a link to its file"""
+        args = utils.get_args(message)
+        if not args or not utils.is_url(args[0]):
+            await utils.answer(message, self.strings("provide_url", message))
+            return
 
-    async def get_repo_list(self):
-        """Names of all modules in the module repo"""
-        r = await http_get(self._repo_url("full.txt"))
-        r.raise_for_status()
-        return set(filter(lambda x: x, r.text.split("\n")))
-
-    def _repo_url(self, file: str) -> str:
-        """URL of a file in the module repo, with or without "/" at the end of
-        `MODULES_REPO`"""
-        return self.config["MODULES_REPO"].rstrip("/") + "/" + file
+        await self.install(args[0], await self._show_loading(message))
 
     async def install(self, source: str, message=None) -> bool:
-        """Install module by name from modules repo or by url and remember it,
-        so it is loaded again after restart"""
-        source = source if urllib.parse.urlparse(source).netloc else source.lower()
-
+        """Install module by url and remember it, so it is loaded again after
+        restart"""
         if not await self.download_and_install(source, message):
             return False
 
@@ -399,19 +368,9 @@ class LoaderMod(loader.Module):
 
         return bool(worked)
 
-    async def download_and_install(self, module_name, message=None):
+    async def download_and_install(self, url: str, message=None):
         try:
-            if urllib.parse.urlparse(module_name).netloc:
-                url = module_name
-            else:
-                url = self._repo_url(module_name + ".py")
-
             r = await http_get(url)
-
-            if r.status_code == 404 and not urllib.parse.urlparse(module_name).netloc:
-                # A module of several files is a zip archive in the repo
-                url = self._repo_url(module_name + ".zip")
-                r = await http_get(url)
 
             if r.status_code == 404:
                 if message is not None:
@@ -421,13 +380,11 @@ class LoaderMod(loader.Module):
 
             r.raise_for_status()
             if is_zip(r.content):
-                return await self.load_package(r.content, message, module_name, url)
+                return await self.load_package(r.content, message, url, url)
 
-            return await self.load_module(
-                r.content.decode("utf-8"), message, module_name, url
-            )
+            return await self.load_module(r.content.decode("utf-8"), message, url, url)
         except Exception:
-            logger.exception(f"Failed to load {module_name}")
+            logger.exception(f"Failed to load {url}")
             if message is not None:
                 await utils.answer(message, self.strings("load_failed", message))
 
@@ -786,7 +743,16 @@ class LoaderMod(loader.Module):
         await self.allmodules.commands["restart"](await message.reply("_"))
 
     async def _update_modules(self):
-        todo = set(self._db.get(__name__, "loaded_modules", []))
+        saved = set(self._db.get(__name__, "loaded_modules", []))
+        todo = set(filter(utils.is_url, saved))
+
+        if names := saved - todo:
+            # Older versions (and their `.mods` backups) also kept bare names
+            logger.warning(
+                "Modules saved by name can't be downloaded, install them by link: %s",
+                ", ".join(sorted(names)),
+            )
+            self._db.set(__name__, "loaded_modules", list(todo))
 
         await gather_logged(*[self.download_and_install(mod) for mod in todo])
 

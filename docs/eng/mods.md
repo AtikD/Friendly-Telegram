@@ -78,7 +78,7 @@ Inside a module of several files there are three dots: `from ... import loader, 
 Built-in modules live in `friendly-telegram/modules/`. Third-party modules are loaded with commands:
 
 - `.loadmod` — a file in reply to a message or in the message itself, or a path on disk (`.loadmod ~/mymod.py`);
-- `.dlmod <link>` — from a direct link to a file. `.dlmod` with a name instead of a link looks for the module in the repository from the `MODULES_REPO` setting of the Loader module; without arguments it lists the modules there;
+- `.dlmod <link>` — from a direct link to a file;
 - `.unloadmod <name>` unloads a module, `.clearmodules` removes all installed ones.
 
 Modules from `.dlmod` are remembered and loaded again after a restart. A module from `.loadmod` is loaded after a restart only if `use_fs_for_modules` is on in `config.json`: then the userbot keeps a copy in `friendly-telegram/loaded_modules/`.

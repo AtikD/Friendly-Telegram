@@ -155,8 +155,7 @@ The path is not saved anywhere, so after a restart run `.loadmod` again. `use_fs
 
 ### `.dlmod`
 
-- `.dlmod https://example.com/weather.zip` — a link to an archive. The archive is recognized by its content, the `.zip` suffix in the link is optional.
-- `.dlmod weather` — a module from the `MODULES_REPO` repository (a setting of the Loader module). If there is no `weather.py` there, the loader takes `weather.zip`.
+`.dlmod https://example.com/weather.zip` — a link to an archive. The archive is recognized by its content, the `.zip` suffix in the link is optional.
 
 Modules from `.dlmod` are remembered in the database and downloaded again on every start.
 

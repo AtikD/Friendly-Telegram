@@ -155,8 +155,7 @@ cd ~/projects && python3 -m zipfile -c weather.zip weather
 
 ### `.dlmod`
 
-- `.dlmod https://example.com/weather.zip` — ссылка на архив. Архив узнается по содержимому, суффикс `.zip` в ссылке не обязателен.
-- `.dlmod weather` — модуль из репозитория `MODULES_REPO` (настройка модуля Loader). Если там нет `weather.py`, загрузчик берет `weather.zip`.
+`.dlmod https://example.com/weather.zip` — ссылка на архив. Архив узнается по содержимому, суффикс `.zip` в ссылке не обязателен.
 
 Модули из `.dlmod` запоминаются в базе и скачиваются заново при каждом запуске.
 

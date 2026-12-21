@@ -31,6 +31,7 @@ import shlex
 import shutil
 import string
 import sys
+from urllib.parse import urlsplit
 
 import telethon
 from telethon.tl.custom.message import Message
@@ -76,6 +77,16 @@ def read_config() -> dict:
         return {}
 
     return config
+
+
+def is_url(text: str) -> bool:
+    """Whether the text is an http(s) link"""
+    try:
+        parsed = urlsplit(text)
+    except ValueError:  # e.g. "http://[": a broken IPv6 address
+        return False
+
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
 def get_platform_name():

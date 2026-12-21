@@ -137,7 +137,7 @@ ERRORS = {
         ),
         "Module {name} not found": "Модуль {name} не найден",
         "Loader module is not loaded": "Модуль загрузки не загружен",
-        "Module name or url is required": "Укажите имя или ссылку модуля",
+        "Enter a link to a module file": "Укажите ссылку на файл модуля",
         "Can't install {source}, check logs": "Не удалось установить {source}, подробности в логах",
         "Module name is required": "Укажите имя модуля",
         "Option {key} not found": "Параметр {key} не найден",
@@ -830,8 +830,8 @@ class MiniApp:
     async def module_install(self, request):
         account = request["account"]
         source = str((await _body(request)).get("source", "")).strip()
-        if not source:
-            raise ApiError(400, "Module name or url is required")
+        if not utils.is_url(source):
+            raise ApiError(400, "Enter a link to a module file")
 
         before = {m.__class__.__name__ for m in account.modules.modules}
         if not await self._loader(account).install(source):
