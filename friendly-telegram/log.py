@@ -20,6 +20,7 @@
 import logging
 import os
 import sys
+import time
 
 _formatter = logging.Formatter
 
@@ -158,9 +159,12 @@ class MemoryHandler(logging.Handler):
             self.release()
 
     def dumps(self, lvl=0):
-        """Return all entries of minimum level as list of strings"""
+        """Return all entries of minimum level as list of strings with their
+        time. The UTC offset is there because a server or a container often
+        runs in another time zone than the owner"""
         return [
-            self.format_record(record)
+            time.strftime("%Y-%m-%d %H:%M:%S %z ", time.localtime(record.created))
+            + self.format_record(record)
             for record in self.dump()
             if record.levelno >= lvl
         ]
